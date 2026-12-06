@@ -177,6 +177,11 @@ class TestErrors:
         with pytest.raises(ValueError, match=bad.id):
             EmeansDocumentClusterer(model_path=spherical_model).run(documents=[bad])
 
+    def test_empty_embedding(self, spherical_model: str) -> None:
+        bad = Document(content="x", embedding=[])
+        with pytest.raises(ValueError, match=f"Embedding of document {bad.id} is empty"):
+            EmeansDocumentClusterer(model_path=spherical_model).run(documents=[bad])
+
     def test_spherical_zero_vector(self, spherical_model: str) -> None:
         bad = Document(content="x", embedding=[0.0] * 16)
         with pytest.raises(ValueError, match=bad.id):

@@ -115,7 +115,7 @@ def extract_embeddings(
     :param expected_dim: If given, every embedding must have this dimension.
     :returns: The positions of the documents that have an embedding, and a C-contiguous float32 array of
         shape `(m, d)` holding their embeddings.
-    :raises ValueError: On mixed or unexpected dimensions, or on NaN or infinite values.
+    :raises ValueError: On empty embeddings, mixed or unexpected dimensions, or NaN or infinite values.
     """
     positions: list[int] = []
     rows: list[Sequence[float]] = []
@@ -126,6 +126,9 @@ def extract_embeddings(
         if embedding is None:
             continue
         length = len(embedding)
+        if length == 0:
+            msg = f"Embedding of document {doc.id} is empty"
+            raise ValueError(msg)
         if first_dim is None:
             first_dim = length
         elif length != first_dim:

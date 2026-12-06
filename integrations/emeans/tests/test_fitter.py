@@ -232,6 +232,16 @@ class TestEmbeddings:
         assert "7" in msg
         assert "16" in msg
 
+    @pytest.mark.parametrize("spherical", [True, False])
+    def test_empty_embedding_keeps_existing_model(self, tmp_path: Path, make_docs: MakeDocs, spherical: bool) -> None:
+        target = tmp_path / "m.npz"
+        make_fitter(tmp_path, spherical=spherical).run(documents=make_docs(20))
+        good = target.read_bytes()
+        docs = [Document(content=f"doc {i}", embedding=[]) for i in range(20)]
+        with pytest.raises(ValueError, match=f"Embedding of document {docs[0].id} is empty"):
+            make_fitter(tmp_path, spherical=spherical, overwrite=True).run(documents=docs)
+        assert target.read_bytes() == good
+
     @pytest.mark.parametrize("bad", [float("nan"), float("inf"), 1e39])
     def test_non_finite(self, tmp_path: Path, make_docs: MakeDocs, bad: float) -> None:
         docs = make_docs(20)
