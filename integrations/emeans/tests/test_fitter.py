@@ -501,6 +501,39 @@ class TestReportedFallback:
         assert stats["rung"] == "native"
 
 
+class TestFitLogHint:
+    @staticmethod
+    def _fitted_message(caplog: pytest.LogCaptureFixture) -> str:
+        (record,) = [r for r in caplog.records if r.getMessage().startswith("Fitted e-means on the")]
+        return record.getMessage()
+
+    def test_line_ends_with_the_hint(
+        self,
+        tmp_path: Path,
+        make_docs: MakeDocs,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(fitter, "backend_hint", lambda _out: "(pip install emeans-rocm for Triton kernels)")
+        with caplog.at_level(logging.INFO):
+            make_fitter(tmp_path).run(documents=make_docs(40))
+        assert self._fitted_message(caplog).endswith("s (pip install emeans-rocm for Triton kernels)")
+
+    def test_line_has_no_trailing_text_without_a_hint(
+        self,
+        tmp_path: Path,
+        make_docs: MakeDocs,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(fitter, "backend_hint", lambda _out: None)
+        with caplog.at_level(logging.INFO):
+            make_fitter(tmp_path).run(documents=make_docs(40))
+        message = self._fitted_message(caplog)
+        assert message.endswith("s")
+        assert "pip install" not in message
+
+
 class TestPrecisionResolution:
     def test_explicit_unsupported_precision_warns_once(
         self, tmp_path: Path, make_docs: MakeDocs, caplog: pytest.LogCaptureFixture
