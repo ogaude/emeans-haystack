@@ -218,7 +218,7 @@ def test_clusterer_auto_above_threshold_uses_gpu(
 
     def recording(**kwargs: Any) -> Any:
         backend = real(**kwargs)
-        chosen.append(backend.name)
+        chosen.append(backend.kind)
         return backend
 
     monkeypatch.setattr(clusterer_module, "select_backend", recording)
