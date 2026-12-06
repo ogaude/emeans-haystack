@@ -12,7 +12,6 @@ from typing import Any
 import numpy as np
 import pytest
 from emeans_core import Backend, make_assigner
-from emeans_core import _backend as core_backend
 from emeans_core import _select as core_select
 from haystack import Document
 
@@ -573,7 +572,6 @@ class TestFitIfMissingWarnsOnce:
             False, False, False, False, None, None, None, mismatch_reason="PyTorch could not be imported"
         )
         monkeypatch.setattr(core_select, "detect_environment", lambda: env)
-        monkeypatch.setattr(core_backend, "_logged", set())
 
     @staticmethod
     def _fallback_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:

@@ -51,12 +51,12 @@ def map_device(device: str) -> str:
     if device != "cuda":
         return device
     if "cuda" not in _CUDA_WARNED:
-        _CUDA_WARNED.add("cuda")
         warnings.warn(
             "device='cuda' is deprecated: use device='gpu' (any GPU) or device='rocm' (AMD only)",
             DeprecationWarning,
             stacklevel=3,
         )
+        _CUDA_WARNED.add("cuda")  # after the warning: with warnings as errors every call raises, not only the first
     return "gpu"
 
 

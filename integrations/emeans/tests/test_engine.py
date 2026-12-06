@@ -121,6 +121,13 @@ class TestMapDevice:
             assert _engine.map_device("cuda") == "gpu"
         assert not [w for w in again if issubclass(w.category, DeprecationWarning)]
 
+    def test_cuda_raises_every_time_with_warnings_as_errors(self) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for _ in range(2):
+                with pytest.raises(DeprecationWarning):
+                    _engine.map_device("cuda")
+
     def test_unknown_device_raises(self) -> None:
         with pytest.raises(ValueError, match="device must be one of"):
             _engine.map_device("tpu")

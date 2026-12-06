@@ -89,8 +89,8 @@ ENV_KEY_METHODS = {"get", "pop", "setdefault", "__getitem__", "__contains__", "_
 OS_KEY_FUNCTIONS = {"getenv", "putenv", "unsetenv"}
 # Names that expose the process environment when imported from `os`.
 OS_ENV_NAMES = {"environ", "environb", "getenv", "getenvb", "putenv", "unsetenv"}
-# The parameter name under which the code injects `os.environ` (`hidden_gpu_reason(..., environ=os.environ)`); every
-# `environ` name is scanned as the environment.
+# The parameter name a function would take `os.environ` under (no source does now); every `environ` name is scanned as
+# the environment.
 INJECTED_ENVIRON = "environ"
 
 

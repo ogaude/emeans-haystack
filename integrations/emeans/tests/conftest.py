@@ -18,8 +18,9 @@ def _isolate_backend(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
     """
     Start every test with empty emeans-core caches and, unless it is a gpu test, an environment without a GPU.
 
-    `emeans_core._select.detect_environment` is the only private emeans-core name the tests touch. Selection and every
-    GPU check reach it through that module, so patching it makes the unit suite behave the same in the local `gpu` env.
+    `emeans_core._select.detect_environment` is private, but selection and every GPU check reach it through that module,
+    so patching it makes the unit suite behave the same in the local `gpu` env. The only other private emeans-core name
+    the tests patch is `emeans_core._backend._fit_gpu`, in `test_fitter.py`, to make a GPU fit fail.
     """
     emeans_core.reset_backend_cache()
     emeans_core.clear_probe_cache()

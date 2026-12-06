@@ -95,6 +95,7 @@ def _versions(method: str | None = None) -> dict[str, str | None]:
         "faiss": str(faiss.__version__),
         "sklearn": sk,
         "emeans_haystack": package,
+        "emeans_core": importlib.metadata.version("emeans-core"),
         "emeans_source": _emeans_source(method),
     }
 

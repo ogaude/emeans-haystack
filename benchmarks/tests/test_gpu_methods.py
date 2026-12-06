@@ -125,6 +125,15 @@ def test_versions_record_emeans_source() -> None:
         assert source.startswith("faiss-cpu ")
 
 
+def test_versions_record_emeans_core() -> None:
+    import emeans_core  # noqa: PLC0415
+
+    import worker  # noqa: PLC0415
+
+    assert worker._versions()["emeans_core"] == emeans_core.__version__
+    assert worker._versions("faiss-lloyd")["emeans_core"] == emeans_core.__version__
+
+
 def test_versions_record_engine_per_method() -> None:
     from emeans_core import backend_info  # noqa: PLC0415
 
