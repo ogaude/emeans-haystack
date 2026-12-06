@@ -157,25 +157,3 @@ def _check_finite(x: np.ndarray, documents: Sequence[Document], positions: list[
         doc_id = documents[positions[int(bad_rows[0])]].id
         msg = f"Embedding of document {doc_id} {problem}"
         raise ValueError(msg)
-
-
-def normalize_rows(x: np.ndarray, doc_ids: Sequence[str]) -> np.ndarray:
-    """
-    Return a new float32 array whose rows have unit L2 norm.
-
-    Each row is first divided by its largest absolute value so that very large or very small values do not
-    overflow or underflow in the norm.
-
-    :param x: Matrix of shape `(m, d)`. It is not modified.
-    :param doc_ids: Document id of every row, used in error messages.
-    :raises ValueError: If a row is all zeros.
-    """
-    x64 = np.asarray(x, dtype=np.float64)
-    scale = np.abs(x64).max(axis=1) if x64.shape[1] else np.zeros(x64.shape[0])
-    zero_rows = np.flatnonzero(scale == 0)
-    if zero_rows.size:
-        msg = f"Document {doc_ids[int(zero_rows[0])]} has a zero embedding, which cannot be used with spherical=True"
-        raise ValueError(msg)
-    scaled = x64 / scale[:, None]
-    scaled /= np.linalg.norm(scaled, axis=1, keepdims=True)
-    return np.ascontiguousarray(scaled.astype(np.float32))

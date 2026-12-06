@@ -4,32 +4,30 @@
 
 from collections.abc import Callable, Iterator
 
+import emeans_core
 import numpy as np
 import pytest
+from emeans_core import _select
 from haystack import Document
 
-from haystack_integrations.components.preprocessors.emeans import _backend
-from haystack_integrations.components.preprocessors.emeans._backend import EnvInfo
-
-NO_GPU = EnvInfo(
-    torch_importable=False,
-    gpu_available=False,
-    is_rocm=False,
-    emeans_rocm=False,
-    device_name=None,
-    torch_version=None,
-    hip_version=None,
-)
+NO_GPU = emeans_core.EnvInfo(torch_importable=False, gpu_available=False, is_rocm=False, emeans_rocm=False)
 
 
 @pytest.fixture(autouse=True)
 def _isolate_backend(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Start every test with an empty probe cache and, unless it is a gpu test, an environment without a GPU."""
-    _backend.clear_probe_cache()
+    """
+    Start every test with empty emeans-core caches and, unless it is a gpu test, an environment without a GPU.
+
+    `emeans_core._select.detect_environment` is the only private emeans-core name the tests touch. Selection and every
+    GPU check reach it through that module, so patching it makes the unit suite behave the same in the local `gpu` env.
+    """
+    emeans_core.reset_backend_cache()
+    emeans_core.clear_probe_cache()
     if request.node.get_closest_marker("gpu") is None:
-        monkeypatch.setattr(_backend, "detect_environment", lambda: NO_GPU)
+        monkeypatch.setattr(_select, "detect_environment", lambda: NO_GPU)
     yield
-    _backend.clear_probe_cache()
+    emeans_core.reset_backend_cache()
+    emeans_core.clear_probe_cache()
 
 
 @pytest.fixture

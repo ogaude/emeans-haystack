@@ -221,7 +221,7 @@ def run_cell(
     The five fits run one after another because deterministic mode is process-wide.
 
     :param cell: The cell.
-    :param fit: Trainer `(x, init, *, k, spherical, seed, precision) -> (centroids, info)`; defaults to `fit_model`.
+    :param fit: Trainer `(x, init, *, k, spherical, seed, precision) -> (centroids, info)`; defaults to `_fit_model`.
     :param d: Dimension for synthetic data.
     :param clock: Timestamp source.
     :returns: The record with one entry per variant.

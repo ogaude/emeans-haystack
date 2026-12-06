@@ -82,12 +82,7 @@ def test_namespace_layout() -> None:
     assert (components / "rankers" / "py.typed").is_file()
 
 
-ALLOWED_ENV_VARS = {
-    "ROCR_VISIBLE_DEVICES",
-    "HIP_VISIBLE_DEVICES",
-    "CUDA_VISIBLE_DEVICES",
-    "CUBLAS_WORKSPACE_CONFIG",
-}
+ALLOWED_ENV_VARS: set[str] = set()
 # Methods of the environment mapping whose first argument is one variable name.
 ENV_KEY_METHODS = {"get", "pop", "setdefault", "__getitem__", "__contains__", "__delitem__"}
 # Functions of `os` whose first argument is one variable name.

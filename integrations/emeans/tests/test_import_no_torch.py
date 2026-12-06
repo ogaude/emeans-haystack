@@ -34,6 +34,7 @@ SCRIPT = textwrap.dedent(
 
     from haystack_integrations.components.preprocessors.emeans import EmeansDocumentClusterer, EmeansFitter
     from haystack_integrations.components.rankers.emeans import EmeansClusterRanker
+    assert "faiss" not in sys.modules, "importing the components imported faiss"
 
     rng = np.random.default_rng(0)
     centres = rng.normal(size=(2, 8))
