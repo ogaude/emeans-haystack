@@ -12,6 +12,7 @@ orchestrator runs in the `bench-gpu-fork` env.
 """
 
 import argparse
+import importlib.metadata
 import json
 import os
 import subprocess
@@ -157,25 +158,26 @@ FitFn = Callable[..., tuple[np.ndarray, dict[str, Any]]]
 
 
 def _fit_model(x: np.ndarray, init: np.ndarray, *, k: int, spherical: bool, seed: int, precision: str) -> Any:
-    from haystack_integrations.components.preprocessors.emeans._backend import (  # noqa: PLC0415
-        fit_model,
-        select_backend,
-    )
+    from emeans_core import fit, select_backend  # noqa: PLC0415
+    from haystack_integrations.components.preprocessors.emeans._engine import fit_report  # noqa: PLC0415
 
-    choice = select_backend(device="cuda", n=len(x), k=k, gpu_threshold=0)
-    result = fit_model(
+    backend = select_backend(device="gpu", n=len(x), k=k, gpu_threshold=0)
+    out = fit(
         x,
-        k=k,
+        k,
         spherical=spherical,
-        nepochs=NEPOCHS,
         seed=seed,
-        max_points_per_centroid=None,
-        backend=choice,
+        device="gpu",
         precision=precision,
+        nepochs=NEPOCHS,
         deterministic=True,
-        init_centroids=init,
+        gpu_threshold=0,
+        init="sample",
+        max_points_per_centroid=None,
+        backend=backend,
+        _init_centroids=init,
     )
-    return result.centroids, dict(result.info)
+    return out.centroids, fit_report(out)
 
 
 def _variant(
@@ -399,18 +401,17 @@ def _gpu_refusal() -> str | None:
     msg = "the precision study needs the bench-gpu-fork env (emeans-rocm installed, GPU visible): "
     try:
         import torch  # noqa: PLC0415
-        from haystack_integrations.components.preprocessors.emeans._backend import (  # noqa: PLC0415
-            detect_emeans_source,
-            emeans_rocm_enabled,
-            emeans_rocm_unsupported_reason,
-        )
+        from emeans_core import backend_info  # noqa: PLC0415
     except ImportError as exc:
         return msg + f"import failed ({exc})"
-    if not emeans_rocm_enabled():
-        # Keep only the version clause: the backend's "using the stock engine" tail is the fitter's fallback,
-        # but this study refuses to run rather than fall back.
-        unsupported = emeans_rocm_unsupported_reason()
-        reason = unsupported.partition(";")[0] if unsupported else f"e-means source is {detect_emeans_source()}"
+    facts = backend_info()
+    if not facts["emeans_rocm_usable"]:
+        try:
+            installed = importlib.metadata.version("emeans-rocm")
+        except importlib.metadata.PackageNotFoundError:
+            reason = f"e-means engine is {facts['gpu_engine']}"
+        else:
+            reason = f"emeans-rocm {installed} is outside the supported range {facts['emeans_rocm_supported']}"
         return msg + f"{reason}; needs an installed emeans-rocm within the supported range"
     if not torch.cuda.is_available():
         return msg + "no GPU visible to torch"

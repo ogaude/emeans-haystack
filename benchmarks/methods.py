@@ -52,27 +52,29 @@ _GPU_INFO_KEYS = (*_INFO_KEYS, "device_name", "assignment_backend")
 def _train_emeans_cpu(
     x: np.ndarray, init: np.ndarray, *, k: int, spherical: bool, seed: int, passes: float | None
 ) -> TrainResult:
-    from haystack_integrations.components.preprocessors.emeans._backend import (  # noqa: PLC0415
-        fit_model,
-        select_backend,
-    )
+    from emeans_core import fit  # noqa: PLC0415
+    from haystack_integrations.components.preprocessors.emeans._engine import fit_report  # noqa: PLC0415
 
-    n = len(x)
-    choice = select_backend(device="cpu", n=n, k=k, gpu_threshold=0)
-    result = fit_model(
+    out = fit(
         x,
-        k=k,
+        k,
         spherical=spherical,
-        nepochs=passes or 5.0,
         seed=seed,
-        max_points_per_centroid=None,
-        backend=choice,
+        device="cpu",
         precision="fp32",
+        nepochs=passes or 5.0,
         deterministic=False,
-        init_centroids=init,
+        gpu_threshold=1e10,
+        init="sample",
+        max_points_per_centroid=None,
+        _init_centroids=init,
     )
-    info = {key: result.info[key] for key in _INFO_KEYS if key in result.info}
-    return TrainResult(result.centroids, float(result.info["nepochs"]), info)
+    report = fit_report(out)
+    info = {key: report[key] for key in _INFO_KEYS if key in report}
+    # Core's labelling pass and host-to-GPU copy durations; the worker subtracts them from the wall time.
+    info["assign_ns"] = out.info["assign_ns"]
+    info["transfer_ns"] = out.info["transfer_ns"]
+    return TrainResult(out.centroids, report["nepochs"], info)
 
 
 def _train_faiss_lloyd(
@@ -133,43 +135,45 @@ def _emeans_gpu(expected_backend: str, precision: str) -> Callable[..., TrainRes
     def train(
         x: np.ndarray, init: np.ndarray, *, k: int, spherical: bool, seed: int, passes: float | None
     ) -> TrainResult:
-        from haystack_integrations.components.preprocessors.emeans._backend import (  # noqa: PLC0415
-            fit_model,
-            select_backend,
-        )
+        from emeans_core import fit, select_backend  # noqa: PLC0415
+        from haystack_integrations.components.preprocessors.emeans._engine import fit_report  # noqa: PLC0415
 
         # Selection runs inside the timed call so the cold time includes the backend probe and the JIT.
-        choice = select_backend(device="cuda", n=len(x), k=k, gpu_threshold=0)
-        result = fit_model(
+        backend = select_backend(device="gpu", n=len(x), k=k, gpu_threshold=0)
+        out = fit(
             x,
-            k=k,
+            k,
             spherical=spherical,
-            nepochs=passes or 5.0,
             seed=seed,
-            max_points_per_centroid=None,
-            backend=choice,
+            device="gpu",
             precision=precision,
+            nepochs=passes or 5.0,
             deterministic=False,
-            init_centroids=init,
+            gpu_threshold=0,
+            init="sample",
+            max_points_per_centroid=None,
+            backend=backend,
+            _init_centroids=init,
         )
-        used_backend = result.info.get("backend")
-        used_precision = result.info.get("precision_used")
+        report = fit_report(out)
+        used_backend = report["backend"]
+        used_precision = report["precision_used"]
         if used_backend != expected_backend or used_precision != precision:
             msg = (
                 f"expected backend {expected_backend} with precision {precision}, "
                 f"got backend {used_backend} with precision {used_precision}"
             )
             raise RuntimeError(msg)
-        info = {key: result.info[key] for key in _GPU_INFO_KEYS if key in result.info}
-        return TrainResult(result.centroids, float(result.info["nepochs"]), info)
+        info = {key: report[key] for key in _GPU_INFO_KEYS if key in report}
+        info["assign_ns"] = out.info["assign_ns"]
+        info["transfer_ns"] = out.info["transfer_ns"]
+        return TrainResult(out.centroids, report["nepochs"], info)
 
     return train
 
 
 def _gpu_reason(*, want_emeans_rocm: bool) -> str | None:
     """Return why a GPU method cannot run in this env, or `None` when it can."""
-    from haystack_integrations.components.preprocessors.emeans._backend import emeans_rocm_enabled  # noqa: PLC0415
-
     env_name = "bench-gpu-fork env (emeans-rocm installed)" if want_emeans_rocm else "bench-gpu env (stock e-means)"
     try:
         torch = importlib.import_module("torch")
@@ -177,7 +181,9 @@ def _gpu_reason(*, want_emeans_rocm: bool) -> str | None:
         return f"torch is not installed; needs the {env_name}"
     if not torch.cuda.is_available():
         return f"torch sees no GPU; needs the {env_name}"
-    if emeans_rocm_enabled() != want_emeans_rocm:
+    from emeans_core import backend_info  # noqa: PLC0415
+
+    if bool(backend_info()["emeans_rocm_usable"]) != want_emeans_rocm:
         return f"needs the {env_name}"
     return None
 
