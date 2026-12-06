@@ -420,7 +420,14 @@ def test_deterministic_keeps_user_cublas_config(monkeypatch: pytest.MonkeyPatch)
 
 def _direct_engine_centroids(init: np.ndarray | None) -> np.ndarray:
     em = _backend.NumpyEmeans(  # type: ignore[attr-defined]
-        8, 4, nepochs=2.0, seed=1, spherical=True, max_points_per_centroid=None, capture_assignments=False
+        8,
+        4,
+        nepochs=2.0,
+        seed=1,
+        spherical=True,
+        max_points_per_centroid=None,
+        capture_assignments=False,
+        unused_threshold=_backend._unused_threshold(8),
     )
     centroids, _ = em.train(unit_rows(), init_centroids=init)
     return np.asarray(centroids)

@@ -22,11 +22,11 @@ classifiers = [
   "Programming Language :: Python :: 3.15",
   "Programming Language :: Python :: Implementation :: CPython",
 ]
-# faiss-cpu 1.16.0 imports numpy._core, which exists only in numpy 2.x.
-dependencies = ["haystack-ai>=3.5", "faiss-cpu>=1.16.0", "numpy>=2.0", "packaging>=22"]
+# emeans-core brings faiss-cpu and numpy 2 (faiss-cpu 1.16.0 imports numpy._core, which exists only in numpy 2.x).
+dependencies = ["haystack-ai>=3.5", "emeans-core>=0.2,<0.3", "faiss-cpu>=1.16.0", "numpy>=2.0", "packaging>=22"]
 
 [project.optional-dependencies]
-gpu = ["torch"]
+gpu = ["emeans-core[rocm]"]
 
 [project.urls]
 Documentation = "https://github.com/ogaude/emeans-haystack/tree/main/integrations/emeans#readme"
