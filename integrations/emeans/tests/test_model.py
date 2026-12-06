@@ -16,6 +16,8 @@ from haystack_integrations.components.preprocessors.emeans import _model
 from haystack_integrations.components.preprocessors.emeans._model import (
     FORMAT_VERSION,
     METADATA_KEYS,
+    EmeansModel,
+    ModelCache,
     load_model,
     model_checksum,
     save_model,
@@ -404,3 +406,27 @@ def test_loads_0_1_3_model_without_new_keys(tmp_path: Path) -> None:
     assert "rung" not in model.metadata
     assert model.centroids.shape == expected_shape
     assert (model.k, model.d) == expected_shape
+
+
+def test_cache_returns_the_requested_model_when_another_thread_loads_in_between(tmp_path: Path) -> None:
+    path_a, path_b = good_file(tmp_path, "a.npz"), good_file(tmp_path, "b.npz")
+
+    class Interleaved(ModelCache):
+        """Runs another caller's complete `get(path_b)` right after the first write of a `get(path_a)`."""
+
+        armed = False
+
+        def __setattr__(self, name: str, value: Any) -> None:
+            super().__setattr__(name, value)
+            if self.armed and name != "armed":
+                self.armed = False
+                self.other = self.get(path_b, load_model)
+
+    cache = Interleaved()
+    cache.armed = True
+    model: EmeansModel = cache.get(path_a, load_model)
+    assert cache.other.path == path_b
+    assert model.path == path_a
+    # The cache is not left with the key of one file and the model of the other.
+    for path in (path_a, path_b, path_a):
+        assert cache.get(path, load_model).path == path

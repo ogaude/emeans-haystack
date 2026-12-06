@@ -75,12 +75,14 @@ class ModelCache:
     A file counts as changed when its device, inode, size or modification time differ. `save_model` always writes
     a new inode, so every rewrite by this package is detected even when the modification time is unchanged
     (coarse filesystem timestamps, `cp -p`, restored backups).
+
+    Threads may share a cache: the key and its model are kept in one tuple that is read and replaced as a whole, so
+    `get` never returns a model loaded for another path.
     """
 
     def __init__(self) -> None:
         """Create an empty cache."""
-        self._key: tuple[str, int, int, int, int] | None = None
-        self._model: EmeansModel | None = None
+        self._entry: tuple[tuple[str, int, int, int, int], EmeansModel] | None = None
 
     def get(self, path: str, loader: Callable[[str], EmeansModel]) -> EmeansModel:
         """
@@ -100,10 +102,13 @@ class ModelCache:
             )
         except OSError:
             key = None  # the loader reports the missing or unreadable file
-        if self._model is None or key is None or key != self._key:
-            self._model = loader(path)
-            self._key = key
-        return self._model
+        entry = self._entry
+        if entry is not None and entry[0] == key:
+            return entry[1]
+        model = loader(path)
+        if key is not None:
+            self._entry = (key, model)
+        return model
 
 
 def model_checksum(centroids: np.ndarray, *, spherical: bool) -> str:
