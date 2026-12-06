@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -44,39 +45,34 @@ def _gpu_name() -> str:
     return str(torch.cuda.get_device_name(0))
 
 
-def _transfer_seconds(x: np.ndarray) -> float:
-    """Time one host-to-GPU copy of `x`; the model copies the data itself on every call."""
-    import torch  # noqa: PLC0415
-
-    torch.cuda.synchronize()
-    begin = time.perf_counter()
-    tensor = torch.from_numpy(np.ascontiguousarray(x)).to("cuda")
-    torch.cuda.synchronize()
-    elapsed = time.perf_counter() - begin
-    del tensor
-    torch.cuda.empty_cache()
-    return elapsed
-
-
 def _emeans_source(method: str | None) -> str | None:
     """
     Return the e-means engine label of `method`, independent of the env the cell runs in.
 
-    CPU e-means always uses the stock faiss-cpu `NumpyEmeans`. GPU e-means uses `emeans_rocm` when it is installed,
+    CPU e-means always uses the stock faiss-cpu `NumpyEmeans`. GPU e-means uses `emeans_rocm` when it is usable,
     else the stock engine. Lloyd baselines are not e-means and run no e-means engine, so they get `None`. Without a
     method (the precision study, GPU only) the GPU label is returned.
     """
-    from haystack_integrations.components.preprocessors.emeans._backend import (  # noqa: PLC0415
-        _cpu_source,
-        detect_emeans_source,
-    )
+    import faiss  # noqa: PLC0415
+    from emeans_core import backend_info  # noqa: PLC0415
+    from haystack_integrations.components.preprocessors.emeans._engine import source_label  # noqa: PLC0415
 
+    facts = backend_info(include_gpu=False)
+    faiss_version = str(faiss.__version__)
     if method is None:
-        return detect_emeans_source()
+        return source_label(facts["gpu_engine"], faiss_version)
     spec = METHODS[method]
     if spec.engine != "e-means":
         return None
-    return _cpu_source() if spec.device == "cpu" else detect_emeans_source()
+    engine = facts["cpu_engine"] if spec.device == "cpu" else facts["gpu_engine"]
+    return source_label(engine, faiss_version)
+
+
+def _fit_overhead_seconds(info: dict[str, Any]) -> float:
+    """Return the labelling and host-to-GPU copy time recorded in a fit's `info` (0.0 when absent)."""
+    if "assign_ns" not in info:
+        return 0.0
+    return (info["assign_ns"] + (info.get("transfer_ns") or 0)) / 1e9
 
 
 def _versions(method: str | None = None) -> dict[str, str | None]:
@@ -147,8 +143,6 @@ def main() -> int:
     begin = time.perf_counter()
     result = method.train(x, init, **kwargs)
     cold_s = time.perf_counter() - begin
-    # Taken after the cold call so torch initialisation and allocator warm-up stay in the cold time.
-    transfer_s = _transfer_seconds(x) if is_gpu else None
     warm_s: float | None = None
     warm_status = "skipped (cost)"
     warm_result = None
@@ -158,11 +152,14 @@ def main() -> int:
         warm_s = time.perf_counter() - begin
         warm_status = "measured"
     info = dict(result.info)
-    if transfer_s is not None:
-        # fit_model copies the data to the GPU on every call, so the separately timed copy is subtracted.
-        cold_s -= transfer_s
-        if warm_s is not None:
-            warm_s -= transfer_s
+    # cold_s = wall - (assign_ns + transfer_ns)/1e9: train plus backend selection, probe and JIT, without core's
+    # labelling pass and host-to-GPU copy, which 0.1.3's fit_model did not do. warm_s uses the warm fit's own info.
+    cold_s -= _fit_overhead_seconds(result.info)
+    if warm_s is not None and warm_result is not None:
+        warm_s -= _fit_overhead_seconds(warm_result.info)
+    transfer_ns = result.info.get("transfer_ns")
+    transfer_s = transfer_ns / 1e9 if transfer_ns is not None else None
+    if is_gpu:
         info["train_seconds_cold"] = result.info.get("train_seconds")
         info["train_seconds_warm"] = warm_result.info.get("train_seconds") if warm_result is not None else None
         info["triton_cache"] = triton_cache

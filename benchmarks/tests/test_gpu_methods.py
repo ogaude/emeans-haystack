@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import importlib
+import importlib.metadata
 import importlib.util
 import json
 import subprocess
@@ -28,9 +29,9 @@ def _gpu_visible() -> bool:
 
 
 def _emeans_rocm() -> bool:
-    from haystack_integrations.components.preprocessors.emeans._backend import emeans_rocm_enabled  # noqa: PLC0415
+    from emeans_core import backend_info  # noqa: PLC0415
 
-    return emeans_rocm_enabled()
+    return bool(backend_info(include_gpu=False)["emeans_rocm_usable"])
 
 
 requires_gpu = pytest.mark.skipif(not _gpu_visible(), reason="needs torch with a visible GPU")
@@ -103,36 +104,43 @@ def test_available_reasons() -> None:
             assert reason is None
 
 
+def _expected_label(engine: str) -> str:
+    import faiss  # noqa: PLC0415
+    from haystack_integrations.components.preprocessors.emeans._engine import source_label  # noqa: PLC0415
+
+    return source_label(engine, str(faiss.__version__))
+
+
 def test_versions_record_emeans_source() -> None:
-    from haystack_integrations.components.preprocessors.emeans._backend import detect_emeans_source  # noqa: PLC0415
+    from emeans_core import backend_info  # noqa: PLC0415
 
     import worker  # noqa: PLC0415
 
     source = worker._versions()["emeans_source"]
-    assert source == detect_emeans_source()
+    assert source == _expected_label(backend_info(include_gpu=False)["gpu_engine"])
+    assert source is not None
     if _emeans_rocm():
-        assert source is not None
         assert source.startswith("emeans-rocm ")
     else:
-        assert source is not None
         assert source.startswith("faiss-cpu ")
 
 
 def test_versions_record_engine_per_method() -> None:
-    from haystack_integrations.components.preprocessors.emeans._backend import (  # noqa: PLC0415
-        _cpu_source,
-        detect_emeans_source,
-    )
+    from emeans_core import backend_info  # noqa: PLC0415
 
     import worker  # noqa: PLC0415
 
+    facts = backend_info(include_gpu=False)
     # CPU e-means always runs the stock faiss-cpu engine, whatever env the cell runs in.
-    assert worker._versions("emeans-cpu")["emeans_source"] == _cpu_source()
+    cpu_label = worker._versions("emeans-cpu")["emeans_source"]
+    assert cpu_label == _expected_label(facts["cpu_engine"])
+    assert cpu_label is not None
+    assert cpu_label.startswith("faiss-cpu ")
     # Lloyd baselines run no e-means engine.
     assert worker._versions("faiss-lloyd")["emeans_source"] is None
     assert worker._versions("sklearn-lloyd")["emeans_source"] is None
     for method in GPU_METHODS:
-        assert worker._versions(method)["emeans_source"] == detect_emeans_source()
+        assert worker._versions(method)["emeans_source"] == _expected_label(facts["gpu_engine"])
 
 
 @pytest.mark.gpu
@@ -175,7 +183,6 @@ def _run_worker_in_process(
 
     fake = MethodSpec(name, real.engine, real.device, real.default_passes, train, lambda: None)
     monkeypatch.setattr(worker, "METHODS", {**METHODS, name: fake})
-    monkeypatch.setattr(worker, "_transfer_seconds", lambda x: 0.001)  # noqa: ARG005
     monkeypatch.setattr(worker, "_gpu_versions", lambda: {"torch": None, "hip": None})
     monkeypatch.setattr(worker, "_gpu_name", lambda: "fake gpu")
     argv = ["worker.py", "--method", name, "--data", "random", "--n", "500", "--d", "8", "--k", "4", "--seed", "0"]
@@ -233,12 +240,7 @@ def test_worker_record_falls_back_to_env_label(
     assert rec["versions"]["emeans_source"] is not None
 
 
-def test_gpu_reason_refuses_out_of_range_emeans_rocm(monkeypatch: pytest.MonkeyPatch) -> None:
-    from haystack_integrations.components.preprocessors.emeans import _backend  # noqa: PLC0415
-
-    import methods  # noqa: PLC0415
-    import precision  # noqa: PLC0415
-
+def _fake_torch(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeTorch:
         class cuda:  # noqa: N801
             @staticmethod
@@ -246,35 +248,60 @@ def test_gpu_reason_refuses_out_of_range_emeans_rocm(monkeypatch: pytest.MonkeyP
                 return True
 
     monkeypatch.setitem(sys.modules, "torch", FakeTorch)
-    # Patch the inputs of the range gate, not the gate itself, so the version check really runs.
-    monkeypatch.setattr(_backend, "emeans_rocm_importable", lambda: True)
-    monkeypatch.setattr(_backend, "_emeans_rocm_is_packaged", lambda: True)
-    monkeypatch.setattr(_backend, "_dist_version", lambda _dist: "0.3.0")
-    monkeypatch.setattr(_backend, "_UNSUPPORTED_WARNED", set())
-    assert _backend.emeans_rocm_enabled() is False
+
+
+def _facts(*, usable: bool) -> dict[str, object]:
+    return {
+        "cpu_engine": "faiss-cpu 1.16.0 NumpyEmeans",
+        "gpu_engine": "emeans-rocm 0.2.6" if usable else "faiss-cpu 1.16.0 torch",
+        "emeans_rocm_usable": usable,
+        "emeans_rocm_supported": ">=0.2.5,<0.3",
+    }
+
+
+def test_gpu_reason_refuses_out_of_range_emeans_rocm(monkeypatch: pytest.MonkeyPatch) -> None:
+    import emeans_core  # noqa: PLC0415
+
+    import methods  # noqa: PLC0415
+    import precision  # noqa: PLC0415
+
+    _fake_torch(monkeypatch)
+    monkeypatch.setattr(emeans_core, "backend_info", lambda **_kw: _facts(usable=False))
+    monkeypatch.setattr(importlib.metadata, "version", lambda _dist: "0.3.0")
     assert methods._gpu_reason(want_emeans_rocm=True) == "needs the bench-gpu-fork env (emeans-rocm installed)"
     assert methods._gpu_reason(want_emeans_rocm=False) is None
     refusal = precision._gpu_refusal()
     assert refusal is not None
-    assert "emeans-rocm 0.3.0 is outside the supported range" in refusal
+    assert "emeans-rocm 0.3.0 is outside the supported range >=0.2.5,<0.3" in refusal
     # The study refuses to run, so the refusal must not also claim a fallback to the stock engine.
     assert "stock" not in refusal
 
 
 def test_gpu_reason_accepts_in_range_emeans_rocm(monkeypatch: pytest.MonkeyPatch) -> None:
-    from haystack_integrations.components.preprocessors.emeans import _backend  # noqa: PLC0415
+    import emeans_core  # noqa: PLC0415
 
     import methods  # noqa: PLC0415
+    import precision  # noqa: PLC0415
 
-    class FakeTorch:
-        class cuda:  # noqa: N801
-            @staticmethod
-            def is_available() -> bool:
-                return True
-
-    monkeypatch.setitem(sys.modules, "torch", FakeTorch)
-    monkeypatch.setattr(_backend, "emeans_rocm_importable", lambda: True)
-    monkeypatch.setattr(_backend, "_emeans_rocm_is_packaged", lambda: True)
-    monkeypatch.setattr(_backend, "_dist_version", lambda _dist: "0.2.5")
+    _fake_torch(monkeypatch)
+    monkeypatch.setattr(emeans_core, "backend_info", lambda **_kw: _facts(usable=True))
     assert methods._gpu_reason(want_emeans_rocm=True) is None
     assert methods._gpu_reason(want_emeans_rocm=False) == "needs the bench-gpu env (stock e-means)"
+    assert precision._gpu_refusal() is None
+
+
+@pytest.mark.parametrize("transfer_ns", [None, 250_000_000])
+def test_worker_cold_time_subtracts_assign_and_transfer(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, transfer_ns: int | None
+) -> None:
+    import worker  # noqa: PLC0415
+
+    clock = iter([0.0, 10.0, 10.0, 30.0])
+    monkeypatch.setattr(worker.time, "perf_counter", lambda: next(clock))
+    cold = {"train_seconds": 0.1, "assign_ns": 2_000_000_000, "transfer_ns": transfer_ns}
+    warm = {"train_seconds": 0.1, "assign_ns": 4_000_000_000, "transfer_ns": transfer_ns}
+    rec = _run_worker_in_process(monkeypatch, capsys, tmp_path, "emeans-gpu-triton-bf16", cold, warm)
+    extra = (transfer_ns or 0) / 1e9
+    assert rec["cold_s"] == pytest.approx(10.0 - 2.0 - extra)
+    assert rec["warm_s"] == pytest.approx(20.0 - 4.0 - extra)
+    assert rec["transfer_s"] == (None if transfer_ns is None else pytest.approx(0.25))
