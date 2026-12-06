@@ -35,6 +35,9 @@ METADATA_KEYS: tuple[str, ...] = (
     "faiss_version",
     "emeans_haystack_version",
     "recipe",
+    "rung",
+    "engine",
+    "fallback_code",
 )
 _COMPUTED_KEYS = ("format_version", "k", "d", "centroids_sha256", "created_at", "emeans_haystack_version")
 _REQUIRED_KEYS = ("format_version", "k", "d", "spherical", "centroids_sha256")

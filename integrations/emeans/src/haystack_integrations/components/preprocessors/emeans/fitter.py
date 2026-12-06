@@ -6,9 +6,16 @@ import os
 from typing import Any, Literal
 
 import numpy as np
+from emeans_core import fit, prepare, select_backend
 from haystack import Document, component, default_from_dict, default_to_dict, logging
 
-from haystack_integrations.components.preprocessors.emeans._backend import DEVICES, fit_model, select_backend
+from haystack_integrations.components.preprocessors.emeans._engine import (
+    DEVICES,
+    backend_hint,
+    fit_report,
+    map_device,
+    resolve_precision,
+)
 from haystack_integrations.components.preprocessors.emeans._model import UNIT_NORM_TOLERANCE, save_model
 from haystack_integrations.components.preprocessors.emeans._utils import (
     check_bool,
@@ -17,7 +24,6 @@ from haystack_integrations.components.preprocessors.emeans._utils import (
     check_positive_int,
     check_threshold,
     extract_embeddings,
-    normalize_rows,
     optional_int,
     resolve_k,
 )
@@ -56,7 +62,7 @@ class EmeansFitter:
         spherical: bool = True,
         nepochs: float = 5.0,
         precision: Literal["auto", "fp32", "bf16", "fp16"] = "auto",
-        device: Literal["auto", "cpu", "cuda"] = "auto",
+        device: Literal["auto", "cpu", "gpu", "rocm", "cuda"] = "auto",
         gpu_threshold: float = 1e10,
         seed: int = 1234,
         deterministic: bool = False,
@@ -74,7 +80,8 @@ class EmeansFitter:
             If `False`, cluster by Euclidean distance.
         :param nepochs: Passes over the data; fractional values are allowed.
         :param precision: Number format of the nearest-centroid search on GPU. On CPU everything is FP32.
-        :param device: `"cpu"`, `"cuda"` or `"auto"`.
+        :param device: `"auto"`, `"cpu"`, `"gpu"` (any GPU), `"rocm"` (AMD only) or `"cuda"` (deprecated alias of
+            `"gpu"`). On AMD, install `emeans-core[rocm]`.
         :param gpu_threshold: With `device="auto"`, a GPU is used only when `n * k` is at least this value.
         :param seed: Seeds starting centroids, shuffling and cluster revival.
         :param deterministic: On GPU, request deterministic algorithms during training. No effect on CPU. On
@@ -170,7 +177,7 @@ class EmeansFitter:
         :raises FileExistsError: If the file exists and `overwrite` is `False`.
         :raises FileNotFoundError: If the parent directory of the model path does not exist.
         :raises IsADirectoryError: If the model path is a directory and `overwrite` is `True`.
-        :raises RuntimeError: If `device="cuda"` and no GPU backend is usable.
+        :raises RuntimeError: If an explicit GPU device is requested and no GPU backend is usable.
         :raises ValueError: On invalid parameters or embeddings, or if the fit produced a non-finite centroid or an
             empty spherical centroid.
         """
@@ -206,26 +213,31 @@ class EmeansFitter:
             msg = f"k={use_k} is larger than the number of usable documents ({n_usable})"
             raise ValueError(msg)
 
-        if self.spherical:
-            x = normalize_rows(x, [documents[p].id for p in positions])
+        core_device = map_device(self.device)
+        x = prepare(x, self.spherical, normalize_dtype=np.float64, ids=[documents[p].id for p in positions])
         n_clusters = resolve_k(n_usable, use_k, use_tcs)
-        backend = select_backend(device=self.device, n=n_usable, k=n_clusters, gpu_threshold=self.gpu_threshold)
-        fit = fit_model(
+        backend = select_backend(device=core_device, n=n_usable, k=n_clusters, gpu_threshold=self.gpu_threshold)
+        precision, precision_warning = resolve_precision(backend, self.precision, spherical=self.spherical)
+        if precision_warning:
+            logger.warning("{warning}", warning=precision_warning)
+        out = fit(
             x,
-            k=n_clusters,
+            n_clusters,
             spherical=self.spherical,
-            nepochs=self.nepochs,
             seed=self.seed,
+            device=core_device,
+            precision=precision,
+            nepochs=self.nepochs,
+            deterministic=self.deterministic,
+            gpu_threshold=self.gpu_threshold,
+            init="sample",
             max_points_per_centroid=self.max_points_per_centroid,
             backend=backend,
-            precision=self.precision,
-            deterministic=self.deterministic,
-            allow_cpu_fallback=self.device == "auto",
         )
-        info = fit.info
+        report = fit_report(out)
         # The GPU engine does not check its data for NaN or infinity, and NaN passes every norm comparison below.
         # Check finiteness first, on every backend, so the fitter never writes a model its own loader refuses.
-        finite_rows = np.isfinite(fit.centroids).all(axis=1)
+        finite_rows = np.isfinite(out.centroids).all(axis=1)
         if not finite_rows.all():
             n_bad = int(np.count_nonzero(~finite_rows))
             msg = (
@@ -234,7 +246,7 @@ class EmeansFitter:
             )
             raise ValueError(msg)
         if self.spherical:
-            norms = np.linalg.norm(fit.centroids.astype(np.float64), axis=1)
+            norms = np.linalg.norm(out.centroids.astype(np.float64), axis=1)
             n_empty = int(np.count_nonzero(norms < _EMPTY_CENTROID_NORM))
             if n_empty:
                 msg = (
@@ -249,50 +261,56 @@ class EmeansFitter:
                 raise ValueError(msg)
         metadata = {
             "spherical": self.spherical,
-            "n_train": info["n_train"],
+            "n_train": report["n_train"],
             "seed": self.seed,
             "nepochs": float(self.nepochs),
-            "backend": info["backend"],
-            "assignment_backend": info["assignment_backend"],
-            "precision_used": info["precision_used"],
-            "emeans_source": info["emeans_source"],
-            "faiss_version": info["faiss_version"],
-            "recipe": info["recipe"],
+            "backend": report["backend"],
+            "assignment_backend": report["assignment_backend"],
+            "precision_used": report["precision_used"],
+            "emeans_source": report["emeans_source"],
+            "faiss_version": report["faiss_version"],
+            "recipe": report["recipe"],
+            "rung": report["rung"],
+            "engine": report["engine"],
+            "fallback_code": report["fallback_code"],
         }
-        save_model(path, fit.centroids, metadata, overwrite=self.overwrite)
+        save_model(path, out.centroids, metadata, overwrite=self.overwrite)
 
         stats: dict[str, Any] = {
             "k": n_clusters,
             "d": int(x.shape[1]),
             "n_documents": len(documents),
             "n_skipped": n_skipped,
-            "n_train": info["n_train"],
+            "n_train": report["n_train"],
             "spherical": self.spherical,
-            "backend": info["backend"],
-            "assignment_backend": info["assignment_backend"],
-            "device_name": info["device_name"],
-            "precision_used": info["precision_used"],
-            "fallback_reason": info["fallback_reason"],
-            "memory_estimate_bytes": info["memory_estimate_bytes"],
-            "emeans_source": info["emeans_source"],
-            "faiss_version": info["faiss_version"],
-            "nepochs": info["nepochs"],
-            "batch_size": info["batch_size"],
-            "alpha0": info["alpha0"],
-            "n_splits": info["n_splits"],
-            "imbalance": info["imbalance"],
-            "unused_threshold": info["unused_threshold"],
-            "train_seconds": info["train_seconds"],
+            "backend": report["backend"],
+            "assignment_backend": report["assignment_backend"],
+            "device_name": report["device_name"],
+            "precision_used": report["precision_used"],
+            "fallback_reason": report["fallback_reason"],
+            "memory_estimate_bytes": report["memory_estimate_bytes"],
+            "emeans_source": report["emeans_source"],
+            "faiss_version": report["faiss_version"],
+            "nepochs": report["nepochs"],
+            "batch_size": report["batch_size"],
+            "alpha0": report["alpha0"],
+            "n_splits": report["n_splits"],
+            "imbalance": report["imbalance"],
+            "unused_threshold": report["unused_threshold"],
+            "train_seconds": report["train_seconds"],
+            "rung": report["rung"],
+            "engine": report["engine"],
+            "fallback_code": report["fallback_code"],
         }
         logger.info(
             "Fitted e-means on the {backend} backend (device {device_name}, precision {precision}): k={k} on {n} "
             "documents in {seconds:.2f}s{hint}",
-            backend=info["backend"],
-            device_name=info["device_name"],
-            precision=info["precision_used"],
+            backend=report["backend"],
+            device_name=report["device_name"],
+            precision=report["precision_used"],
             k=n_clusters,
             n=n_usable,
-            seconds=info["train_seconds"],
-            hint=f" {info['backend_hint']}" if info.get("backend_hint") else "",
+            seconds=report["train_seconds"],
+            hint=f" {h}" if (h := backend_hint(out)) else "",
         )
         return {"model_path": path, "stats": stats}
