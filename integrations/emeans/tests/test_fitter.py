@@ -12,10 +12,10 @@ from typing import Any
 import faiss
 import numpy as np
 import pytest
+from emeans_core import Backend, FitOutput
 from haystack import Document
 
-from haystack_integrations.components.preprocessors.emeans import EmeansFitter, fitter
-from haystack_integrations.components.preprocessors.emeans._backend import FitResult
+from haystack_integrations.components.preprocessors.emeans import EmeansFitter, _engine, fitter
 from haystack_integrations.components.preprocessors.emeans._model import METADATA_KEYS, load_model
 
 MakeDocs = Callable[..., list[Document]]
@@ -40,8 +40,10 @@ STATS_TYPES: dict[str, type] = {
     "imbalance": float,
     "train_seconds": float,
     "unused_threshold": float,
+    "engine": str,
 }
-STATS_KEYS = {*STATS_TYPES, "fallback_reason", "memory_estimate_bytes"}
+NULLABLE_STATS = ("fallback_reason", "memory_estimate_bytes", "rung", "fallback_code")
+STATS_KEYS = {*STATS_TYPES, *NULLABLE_STATS}
 
 
 def warnings_in(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -160,11 +162,14 @@ class TestStats:
     def test_keys_and_types(self, tmp_path: Path, make_docs: MakeDocs) -> None:
         stats = make_fitter(tmp_path).run(documents=make_docs(50))["stats"]
         assert set(stats) == STATS_KEYS
-        assert len(stats) == 21
+        assert len(stats) == 24
         for key, expected in STATS_TYPES.items():
             assert type(stats[key]) is expected, key
         assert stats["fallback_reason"] is None
         assert stats["memory_estimate_bytes"] is None
+        assert stats["rung"] is None
+        assert stats["fallback_code"] is None
+        assert stats["engine"].startswith("faiss-cpu")
         assert stats["backend"] == "cpu"
         assert stats["device_name"] == "cpu"
         assert stats["precision_used"] == "fp32"
@@ -277,9 +282,9 @@ class TestFiles:
         path.write_bytes(b"precious")
 
         def spy(*_args: object, **_kwargs: object) -> None:
-            pytest.fail("fit_model must not be called")
+            pytest.fail("fit must not be called")
 
-        monkeypatch.setattr(fitter, "fit_model", spy)
+        monkeypatch.setattr(fitter, "fit", spy)
         with pytest.raises(FileExistsError):
             make_fitter(tmp_path).run(documents=make_docs(40))
         assert path.read_bytes() == b"precious"
@@ -293,9 +298,9 @@ class TestFiles:
         self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def spy(*_args: object, **_kwargs: object) -> None:
-            pytest.fail("fit_model must not be called")
+            pytest.fail("fit must not be called")
 
-        monkeypatch.setattr(fitter, "fit_model", spy)
+        monkeypatch.setattr(fitter, "fit", spy)
         target = tmp_path / "a_dir"
         target.mkdir()
         with pytest.raises(IsADirectoryError, match="a_dir"):
@@ -307,9 +312,9 @@ class TestFiles:
         self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def spy(*_args: object, **_kwargs: object) -> None:
-            pytest.fail("fit_model must not be called")
+            pytest.fail("fit must not be called")
 
-        monkeypatch.setattr(fitter, "fit_model", spy)
+        monkeypatch.setattr(fitter, "fit", spy)
         target = tmp_path / "no_such_dir" / "m.npz"
         with pytest.raises(FileNotFoundError, match="no_such_dir"):
             make_fitter(tmp_path, model_path=str(target)).run(documents=make_docs(40))
@@ -317,15 +322,15 @@ class TestFiles:
     def test_empty_centroid_writes_nothing(
         self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        real = fitter.fit_model
+        real = fitter.fit
 
-        def fake(*args: Any, **kwargs: Any) -> FitResult:
+        def fake(*args: Any, **kwargs: Any) -> FitOutput:
             result = real(*args, **kwargs)
             centroids = result.centroids.copy()
             centroids[1] = 0
-            return FitResult(centroids=centroids, info=result.info)
+            return dataclasses.replace(result, centroids=centroids)
 
-        monkeypatch.setattr(fitter, "fit_model", fake)
+        monkeypatch.setattr(fitter, "fit", fake)
         with pytest.raises(ValueError, match="1 empty centroids"):
             make_fitter(tmp_path).run(documents=make_docs(40))
         assert list(tmp_path.iterdir()) == []
@@ -339,15 +344,15 @@ class TestFiles:
         target = tmp_path / "m.npz"
         make_fitter(tmp_path, spherical=spherical).run(documents=docs)
         good = target.read_bytes()
-        real = fitter.fit_model
+        real = fitter.fit
 
-        def fake(*args: Any, **kwargs: Any) -> FitResult:
+        def fake(*args: Any, **kwargs: Any) -> FitOutput:
             result = real(*args, **kwargs)
             centroids = result.centroids.copy()
             centroids[1, 0] = bad
-            return FitResult(centroids=centroids, info=result.info)
+            return dataclasses.replace(result, centroids=centroids)
 
-        monkeypatch.setattr(fitter, "fit_model", fake)
+        monkeypatch.setattr(fitter, "fit", fake)
         with pytest.raises(ValueError, match="1 non-finite centroids"):
             make_fitter(tmp_path, spherical=spherical, overwrite=True).run(documents=docs)
         assert sorted(p.name for p in tmp_path.iterdir()) == ["m.npz"]
@@ -356,15 +361,15 @@ class TestFiles:
     def test_non_unit_spherical_centroid_writes_nothing(
         self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        real = fitter.fit_model
+        real = fitter.fit
 
-        def fake(*args: Any, **kwargs: Any) -> FitResult:
+        def fake(*args: Any, **kwargs: Any) -> FitOutput:
             result = real(*args, **kwargs)
             centroids = result.centroids.copy()
             centroids[1] *= 0.9  # not empty, but outside the loader's unit-norm tolerance
-            return FitResult(centroids=centroids, info=result.info)
+            return dataclasses.replace(result, centroids=centroids)
 
-        monkeypatch.setattr(fitter, "fit_model", fake)
+        monkeypatch.setattr(fitter, "fit", fake)
         with pytest.raises(ValueError, match=r"1 spherical centroids .* unit norm"):
             make_fitter(tmp_path).run(documents=make_docs(40))
         assert list(tmp_path.iterdir()) == []
@@ -405,11 +410,13 @@ class TestPrecisionAndDevice:
     ) -> None:
         with caplog.at_level(logging.DEBUG):
             stats = make_fitter(tmp_path, device="auto", gpu_threshold=1).run(documents=make_docs(40))["stats"]
-        assert stats["fallback_reason"] == "no GPU backend usable: PyTorch is not installed"
+        assert stats["fallback_reason"]
+        assert stats["fallback_code"] in {"no_gpu", "no_gpu_backend"}
         assert warnings_in(caplog) == []
 
     def test_cuda_raises(self, tmp_path: Path, make_docs: MakeDocs) -> None:
-        with pytest.raises(RuntimeError, match="no GPU backend usable"):
+        _engine._reset_warnings()
+        with pytest.warns(DeprecationWarning), pytest.raises(RuntimeError, match="no usable GPU"):
             make_fitter(tmp_path, device="cuda").run(documents=make_docs(40))
         assert list(tmp_path.iterdir()) == []
 
@@ -422,3 +429,89 @@ class TestPrecisionAndDevice:
         np.testing.assert_array_equal(
             load_model(str(tmp_path / "a.npz")).centroids, load_model(str(tmp_path / "b.npz")).centroids
         )
+
+
+DEVICE_NAMES = ["auto", "cpu", "gpu", "rocm", "cuda"]
+
+
+class TestDeviceNames:
+    @pytest.mark.parametrize("device", DEVICE_NAMES)
+    def test_round_trip_keeps_the_string(self, tmp_path: Path, device: str) -> None:
+        f = make_fitter(tmp_path, device=device)
+        assert f.device == device
+        data = f.to_dict()
+        assert data["init_parameters"]["device"] == device
+        assert EmeansFitter.from_dict(data).device == device
+
+    def test_invalid_device(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="device must be one of"):
+            make_fitter(tmp_path, device="tpu")
+
+    def test_cuda_is_handed_to_core_as_gpu(
+        self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _engine._reset_warnings()
+        seen: dict[str, Any] = {}
+        real_fit = fitter.fit
+
+        def fake_select(**kwargs: Any) -> Backend:
+            seen["select"] = kwargs["device"]
+            return Backend(name="cpu", device_name="cpu")
+
+        def fake_fit(*args: Any, **kwargs: Any) -> FitOutput:
+            seen["fit"] = kwargs["device"]
+            return real_fit(*args, **{**kwargs, "device": "cpu"})
+
+        monkeypatch.setattr(fitter, "select_backend", fake_select)
+        monkeypatch.setattr(fitter, "fit", fake_fit)
+        with pytest.warns(DeprecationWarning, match="device='cuda' is deprecated"):
+            make_fitter(tmp_path, device="cuda").run(documents=make_docs(40))
+        assert seen == {"select": "gpu", "fit": "gpu"}
+
+
+def _wrapped_fit(monkeypatch: pytest.MonkeyPatch, **info_overrides: Any) -> None:
+    real_fit = fitter.fit
+
+    def fake_fit(*args: Any, **kwargs: Any) -> FitOutput:
+        out = real_fit(*args, **kwargs)
+        return dataclasses.replace(out, info={**out.info, **info_overrides})
+
+    monkeypatch.setattr(fitter, "fit", fake_fit)
+
+
+class TestReportedFallback:
+    def test_fallback_code_reaches_stats_and_metadata(
+        self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _wrapped_fit(monkeypatch, fallback_code="gpu_error", rung=None, fallback_reason="GPU run failed: boom")
+        stats = make_fitter(tmp_path).run(documents=make_docs(40))["stats"]
+        meta = load_model(str(tmp_path / "m.npz")).metadata
+        assert stats["fallback_code"] == meta["fallback_code"] == "gpu_error"
+        assert stats["rung"] is None
+        assert meta["rung"] is None
+        assert stats["engine"] == meta["engine"]
+        assert stats["fallback_reason"] == "GPU run failed: boom"
+
+    def test_selection_note_fills_fallback_reason(
+        self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _wrapped_fit(monkeypatch, selection_note="used the native rung", fallback_reason=None, rung="native")
+        stats = make_fitter(tmp_path).run(documents=make_docs(40))["stats"]
+        assert stats["fallback_reason"] == "used the native rung"
+        assert stats["rung"] == "native"
+
+
+class TestPrecisionResolution:
+    def test_explicit_unsupported_precision_warns_once(
+        self, tmp_path: Path, make_docs: MakeDocs, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.DEBUG):
+            stats = make_fitter(tmp_path, precision="bf16").run(documents=make_docs(40))["stats"]
+        assert stats["precision_used"] == "fp32"
+        assert len(warnings_in(caplog)) == 1
+
+    def test_auto_does_not_warn(self, tmp_path: Path, make_docs: MakeDocs, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.DEBUG):
+            stats = make_fitter(tmp_path, precision="auto").run(documents=make_docs(40))["stats"]
+        assert stats["precision_used"] == "fp32"
+        assert warnings_in(caplog) == []

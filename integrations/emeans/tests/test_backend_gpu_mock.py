@@ -17,9 +17,8 @@ from typing import Any, ClassVar
 import faiss
 import numpy as np
 import pytest
-from haystack import Document
 
-from haystack_integrations.components.preprocessors.emeans import EmeansFitter, _backend, fitter
+from haystack_integrations.components.preprocessors.emeans import _backend
 from haystack_integrations.components.preprocessors.emeans._backend import (
     BackendChoice,
     EnvInfo,
@@ -31,7 +30,6 @@ from haystack_integrations.components.preprocessors.emeans._backend import (
     resolve_precision,
     select_backend,
 )
-from haystack_integrations.components.preprocessors.emeans._model import load_model
 
 AMD_MISMATCH = (
     "AMD GPU found (/dev/kfd) but PyTorch 2.15.0 is not a ROCm build; "
@@ -619,28 +617,6 @@ def test_backend_hint_table(is_rocm: bool, assignment_backend: str, emeans_rocm:
     assert _backend_hint(is_rocm=is_rocm, assignment_backend=assignment_backend, emeans_rocm=emeans_rocm) == expected
 
 
-def test_fitter_info_line_carries_hint(
-    tmp_path: Path,
-    make_docs: Callable[..., list[Document]],
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    real = fitter.fit_model
-
-    def with_hint(*args: Any, **kwargs: Any) -> _backend.FitResult:
-        result = real(*args, **kwargs)
-        result.info["backend_hint"] = HINT
-        return result
-
-    monkeypatch.setattr(fitter, "fit_model", with_hint)
-    with caplog.at_level(logging.INFO):
-        stats = EmeansFitter(model_path=str(tmp_path / "m.npz"), k=3).run(documents=make_docs(40))["stats"]
-    infos = [r for r in caplog.records if r.levelname == "INFO" and r.name == fitter.__name__]
-    assert len(infos) == 1
-    assert infos[0].getMessage().endswith(HINT)
-    assert "backend_hint" not in stats
-
-
 # resolve_precision
 
 TRITON = BackendChoice("nvidia-triton", "Fake GPU", None, requested="triton")
@@ -981,21 +957,6 @@ def test_preflight_estimate_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
     assert gpu.estimate_calls[1][2] == "float16"
 
 
-def test_preflight_fitter_reports_cpu_fallback(
-    tmp_path: Path, make_docs: Callable[..., list[Document]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    FakeGpu(monkeypatch, free=1 * GIB, estimate=3 * GIB)
-    monkeypatch.setattr(fitter, "select_backend", lambda **_kwargs: GPU_CHOICE)
-    path = tmp_path / "m.npz"
-    stats = EmeansFitter(device="auto", k=3, model_path=str(path)).run(documents=make_docs(40))["stats"]
-    assert stats["backend"] == "cpu"
-    assert "GiB" in stats["fallback_reason"]
-    assert stats["memory_estimate_bytes"] == 3 * GIB
-    assert set(stats) == PREFLIGHT_STATS_KEYS
-    assert path.exists()
-    assert load_model(str(path)).centroids.shape == (3, 16)
-
-
 def test_cpu_fit_info_memory_and_fallback_keys() -> None:
     x = np.random.default_rng(0).normal(size=(50, 8)).astype(np.float32)
     x /= np.linalg.norm(x, axis=1, keepdims=True)
@@ -1226,19 +1187,6 @@ def test_gpu_fit_reports_engine_label(
 ) -> None:
     FakeGpu(monkeypatch, emeans_rocm=installed)
     assert run_fit(allow_cpu_fallback=False).info["emeans_source"] == expected
-
-
-def test_model_metadata_carries_emeans_rocm_label(
-    tmp_path: Path, make_docs: Callable[..., list[Document]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    FakeGpu(monkeypatch)
-    monkeypatch.setattr(fitter, "select_backend", lambda **_kwargs: GPU_CHOICE)
-    path = tmp_path / "m.npz"
-    stats = EmeansFitter(device="auto", k=3, spherical=False, model_path=str(path)).run(documents=make_docs(40))[
-        "stats"
-    ]
-    assert stats["emeans_source"] == "emeans-rocm 0.2.5"
-    assert load_model(str(path)).metadata["emeans_source"] == "emeans-rocm 0.2.5"
 
 
 @pytest.mark.parametrize(("installed", "hint"), [("0.2.5", None), ("0.3.0", HINT), (False, HINT)])

@@ -32,6 +32,9 @@ CALLER_KEYS = {
     "emeans_source": "faiss-cpu",
     "faiss_version": "1.16.0",
     "recipe": {"nepochs": 5.0},
+    "rung": None,
+    "engine": "faiss-cpu 1.16.1 NumpyEmeans",
+    "fallback_code": None,
 }
 
 
@@ -84,7 +87,7 @@ def test_round_trip(tmp_path: Path) -> None:
     assert model.centroids.dtype == np.float32
     np.testing.assert_array_equal(model.centroids, c)
     assert set(model.metadata) == set(METADATA_KEYS)
-    assert len(METADATA_KEYS) == 16
+    assert len(METADATA_KEYS) == 19
     assert model.metadata["format_version"] == 1
     assert model.metadata["centroids_sha256"] == expected_checksum(c, spherical=True)
     assert model.metadata["centroids_sha256"] == model_checksum(c, spherical=True)
@@ -389,3 +392,15 @@ def test_no_pickle_in_module() -> None:
     source = Path(_model.__file__).read_text()
     assert "allow_pickle=True" not in source
     assert "allow_pickle=False" in source
+
+
+def test_loads_0_1_3_model_without_new_keys(tmp_path: Path) -> None:
+    fixture = Path(__file__).parent / "fixtures" / "model_0_1_3_sph_d32_k8.npz"
+    path = tmp_path / "old.npz"
+    path.write_bytes(fixture.read_bytes())
+    with np.load(fixture, allow_pickle=False) as data:
+        expected_shape = data["centroids"].shape
+    model = load_model(str(path))
+    assert "rung" not in model.metadata
+    assert model.centroids.shape == expected_shape
+    assert (model.k, model.d) == expected_shape
