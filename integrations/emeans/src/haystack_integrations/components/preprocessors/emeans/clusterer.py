@@ -7,16 +7,16 @@ from dataclasses import replace
 from typing import Any, Literal
 
 import numpy as np
+from emeans_core import l2_normalize, make_assigner, select_backend
 from haystack import Document, component, default_from_dict, default_to_dict, logging
 
-from haystack_integrations.components.preprocessors.emeans._backend import DEVICES, assigner_for, select_backend
+from haystack_integrations.components.preprocessors.emeans._engine import DEVICES, map_device
 from haystack_integrations.components.preprocessors.emeans._model import EmeansModel, ModelCache, load_model
 from haystack_integrations.components.preprocessors.emeans._utils import (
     check_bool,
     check_positive_int,
     check_threshold,
     extract_embeddings,
-    normalize_rows,
 )
 from haystack_integrations.components.preprocessors.emeans.fitter import EmeansFitter
 
@@ -46,7 +46,7 @@ class EmeansDocumentClusterer:
         model_path: str | None = None,
         return_distance: bool = False,
         batch_size: int = 65536,
-        device: Literal["auto", "cpu", "cuda"] = "auto",
+        device: Literal["auto", "cpu", "gpu", "rocm", "cuda"] = "auto",
         gpu_threshold: float = 1e10,
         fit_if_missing: bool = False,
         fit_params: dict[str, Any] | None = None,
@@ -58,7 +58,8 @@ class EmeansDocumentClusterer:
         :param return_distance: Also write the distance (Euclidean model) or cosine similarity (spherical model)
             to the assigned centroid.
         :param batch_size: Documents assigned per chunk. Affects memory only, not results.
-        :param device: `"cpu"`, `"cuda"` or `"auto"`.
+        :param device: `"auto"`, `"cpu"`, `"gpu"` (any GPU), `"rocm"` (AMD GPU only) or `"cuda"`, a deprecated alias
+            of `"gpu"`.
         :param gpu_threshold: With `device="auto"`, a GPU is used only when `n * k` is at least this value.
         :param fit_if_missing: Fit a model on this run's documents when no file exists at the model path.
         :param fit_params: Fitter parameters used when `fit_if_missing` is set, except `model_path`.
@@ -68,7 +69,7 @@ class EmeansDocumentClusterer:
         check_bool("fit_if_missing", fit_if_missing)
         check_threshold("gpu_threshold", gpu_threshold)
         if device not in DEVICES:
-            msg = f"device must be 'auto', 'cpu' or 'cuda', got {device!r}"
+            msg = f"device must be one of {DEVICES}, got {device!r}"
             raise ValueError(msg)
         if fit_if_missing:
             self._validate_fit_params(fit_params)
@@ -80,6 +81,7 @@ class EmeansDocumentClusterer:
         self.fit_if_missing = fit_if_missing
         self.fit_params = fit_params
         self._models = ModelCache()
+        self._assigner_cache: tuple[EmeansModel, str, Any] | None = None
 
     @staticmethod
     def _validate_fit_params(fit_params: dict[str, Any] | None) -> None:
@@ -139,6 +141,15 @@ class EmeansDocumentClusterer:
             warned = self._auto_fit(path, documents)
         return self._models.get(path, load_model), warned
 
+    def _assigner(self, model: EmeansModel, backend: Any) -> Any:
+        """Return the assigner for `model` and `backend`, building it once and reusing it across runs."""
+        cached = self._assigner_cache
+        if cached is not None and cached[0] is model and cached[1] == backend.name:
+            return cached[2]
+        assigner = make_assigner(model.centroids, spherical=model.spherical, backend=backend)
+        self._assigner_cache = (model, backend.name, assigner)
+        return assigner
+
     def _auto_fit(self, path: str, documents: list[Document]) -> bool:
         """
         Fit and save a model on `documents`.
@@ -171,7 +182,8 @@ class EmeansDocumentClusterer:
         :returns: A dictionary with the `documents`, in input order.
         :raises ValueError: If no model path is available, or on invalid embeddings.
         :raises FileNotFoundError: If the model file does not exist and `fit_if_missing` is not set.
-        :raises RuntimeError: If `device="cuda"` and no GPU backend is usable.
+        :raises RuntimeError: If a GPU device (`"gpu"`, `"rocm"` or the deprecated `"cuda"`) is requested and no GPU
+            is usable.
         """
         path = model_path if model_path is not None else self.model_path
         if path is None:
@@ -187,25 +199,26 @@ class EmeansDocumentClusterer:
         if not positions:
             return {"documents": list(documents)}
 
-        if self.device == "cuda":
-            # Fail before _ensure_model, which may auto-fit and write a model file; k does not matter for "cuda".
-            select_backend(device=self.device, n=len(positions), k=1, gpu_threshold=self.gpu_threshold)
+        core_device = map_device(self.device)
+        if core_device in ("gpu", "rocm"):
+            # Fail before _ensure_model, which may auto-fit and write a model file; k does not matter here.
+            select_backend(device=core_device, n=len(positions), k=1, gpu_threshold=self.gpu_threshold)
         model, fit_warned = self._ensure_model(path, documents)
         if x.shape[1] != model.d:
             msg = f"Embedding dimension mismatch: documents have dimension {x.shape[1]}, but the model has {model.d}"
             raise ValueError(msg)
         # An auto-fit in this run already logged any fallback warning; log it once per run (D-03).
         backend = select_backend(
-            device=self.device,
+            device=core_device,
             n=len(positions),
             k=model.k,
             gpu_threshold=self.gpu_threshold,
             warn=not fit_warned,
         )
         if model.spherical:
-            x = normalize_rows(x, [documents[p].id for p in positions])
+            x = l2_normalize(x, dtype=np.float64, ids=[documents[p].id for p in positions])
 
-        assigner = assigner_for(backend, model.centroids, spherical=model.spherical)
+        assigner = self._assigner(model, backend)
         metas: dict[int, dict[str, Any]] = {}
         for lo in range(0, len(positions), self.batch_size):
             scores, labels = assigner.assign(x[lo : lo + self.batch_size])

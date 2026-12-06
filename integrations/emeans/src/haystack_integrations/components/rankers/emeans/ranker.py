@@ -6,14 +6,13 @@ import math
 from typing import Any, Literal
 
 import numpy as np
+from emeans_core import l2_normalize, make_assigner
 from haystack import Document, component, default_from_dict, default_to_dict, logging
 
-from haystack_integrations.components.preprocessors.emeans._backend import cpu_assigner
 from haystack_integrations.components.preprocessors.emeans._model import ModelCache, load_model
 from haystack_integrations.components.preprocessors.emeans._utils import (
     check_positive_int,
     extract_embeddings,
-    normalize_rows,
     optional_int,
 )
 
@@ -131,8 +130,8 @@ class EmeansClusterRanker:
                 subset = [documents[i] for i in todo]
                 positions, x = extract_embeddings(subset, expected_dim=model.d)
                 if model.spherical:
-                    x = normalize_rows(x, [subset[p].id for p in positions])
-                _, labels = cpu_assigner(model.centroids, spherical=model.spherical).assign(x)
+                    x = l2_normalize(x, dtype=np.float64, ids=[subset[p].id for p in positions])
+                _, labels = make_assigner(model.centroids, spherical=model.spherical).assign(x)
                 for p, label in zip(positions, labels, strict=True):
                     cluster_ids[todo[p]] = int(label)
                 n_assigned = len(positions)
