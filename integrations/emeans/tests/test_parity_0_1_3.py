@@ -9,6 +9,10 @@ The golden data was produced by the 0.1.3 components (`fixtures/make_golden_0_1_
 This test pins faiss to one thread too, so centroids, cluster ids and scores must be bit-identical (fit and
 assignment parity). With several threads, BLAS summation order can change a score by 1 ULP (about 2.4e-7) while
 cluster ids never change. Models written by 0.1.3 must also load and assign exactly the same.
+
+New fits and scores are compared only with the faiss and numpy versions of the recording: another version can train
+different centroids from the same seed, and 0.1.3 itself does so with faiss 1.16.0 and numpy 2.0.2. The cluster ids
+and ranking that a saved 0.1.3 model gives are compared with every version.
 """
 
 import json
@@ -33,12 +37,13 @@ with np.load(GOLDEN_PATH, allow_pickle=False) as _golden_file:
     GOLDEN: dict[str, np.ndarray] = {key: _golden_file[key] for key in _golden_file.files}
 META: dict[str, Any] = json.loads(str(GOLDEN["meta_json"]))
 
-if faiss.__version__ != META["faiss_version"] or np.__version__ != META["numpy_version"]:
-    pytest.skip(
-        f"the golden baseline was recorded with faiss {META['faiss_version']} and numpy {META['numpy_version']}; "
-        f"this environment has faiss {faiss.__version__} and numpy {np.__version__}",
-        allow_module_level=True,
-    )
+recorded_versions_only = pytest.mark.skipif(
+    faiss.__version__ != META["faiss_version"] or np.__version__ != META["numpy_version"],
+    reason=(
+        f"exact values were recorded with faiss {META['faiss_version']} and numpy {META['numpy_version']}; "
+        f"this environment has faiss {faiss.__version__} and numpy {np.__version__}"
+    ),
+)
 
 CONFIGS = sorted(META["configs"])
 
@@ -80,6 +85,7 @@ def _same_value(actual: object, expected: object) -> bool:
     return actual == expected
 
 
+@recorded_versions_only
 @pytest.mark.parametrize("name", CONFIGS)
 def test_fit_matches_0_1_3(name: str, tmp_path: Path) -> None:
     model_path = tmp_path / "model.npz"
@@ -101,6 +107,7 @@ def test_fit_matches_0_1_3(name: str, tmp_path: Path) -> None:
         assert _same_value(metadata[key], expected), (key, metadata[key], expected)
 
 
+@recorded_versions_only
 @pytest.mark.parametrize("name", CONFIGS)
 def test_clusterer_matches_0_1_3(name: str, tmp_path: Path) -> None:
     model_path = tmp_path / "model.npz"
@@ -112,6 +119,7 @@ def test_clusterer_matches_0_1_3(name: str, tmp_path: Path) -> None:
     assert np.array_equal(scores, GOLDEN[f"{name}__scores"])
 
 
+@recorded_versions_only
 @pytest.mark.parametrize("name", CONFIGS)
 def test_0_1_3_model_assigns_the_same(name: str, tmp_path: Path) -> None:
     model_path = tmp_path / "model.npz"
@@ -121,5 +129,17 @@ def test_0_1_3_model_assigns_the_same(name: str, tmp_path: Path) -> None:
 
     assert np.array_equal(cluster_ids, GOLDEN[f"{name}__cluster_ids"])
     assert np.array_equal(scores, GOLDEN[f"{name}__scores"])
+    ranked = EmeansClusterRanker(model_path=str(model_path), top_k=None).run(docs)["documents"]
+    assert [doc.id for doc in ranked] == META["configs"][name]["ranker_ids"]
+
+
+@pytest.mark.parametrize("name", CONFIGS)
+def test_0_1_3_model_cluster_ids_on_every_version(name: str, tmp_path: Path) -> None:
+    model_path = tmp_path / "model.npz"
+    shutil.copyfile(FIXTURES / f"model_0_1_3_{name}.npz", model_path)
+
+    cluster_ids, _, docs = _assign(name, model_path)
+
+    assert np.array_equal(cluster_ids, GOLDEN[f"{name}__cluster_ids"])
     ranked = EmeansClusterRanker(model_path=str(model_path), top_k=None).run(docs)["documents"]
     assert [doc.id for doc in ranked] == META["configs"][name]["ranker_ids"]
