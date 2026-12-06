@@ -153,7 +153,8 @@ def main() -> int:
         warm_status = "measured"
     info = dict(result.info)
     # cold_s = wall - (assign_ns + transfer_ns)/1e9: train plus backend selection, probe and JIT, without core's
-    # labelling pass and host-to-GPU copy, which 0.1.3's fit_model did not do. warm_s uses the warm fit's own info.
+    # labelling pass and host-to-GPU copy. 0.1.3's fit_model also copied to the GPU on every call (the old worker
+    # subtracted a separately timed copy); only the labelling pass is new. warm_s uses the warm fit's own info.
     cold_s -= _fit_overhead_seconds(result.info)
     if warm_s is not None and warm_result is not None:
         warm_s -= _fit_overhead_seconds(warm_result.info)
