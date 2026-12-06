@@ -548,3 +548,35 @@ class TestPrecisionResolution:
             stats = make_fitter(tmp_path, precision="auto").run(documents=make_docs(40))["stats"]
         assert stats["precision_used"] == "fp32"
         assert warnings_in(caplog) == []
+
+    @pytest.mark.parametrize("device", ["auto", "gpu"])
+    def test_precision_that_fails_its_probe_trains_in_fp32_on_the_gpu(
+        self,
+        tmp_path: Path,
+        make_docs: MakeDocs,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        device: str,
+    ) -> None:
+        class NoBf16(Backend):
+            """A GPU rung whose static table lists bf16, but whose bf16 kernel fails the probe."""
+
+            def supported_precisions(self, *, spherical: bool = True, probe: bool = False) -> tuple[str, ...]:  # noqa: ARG002
+                return ("fp32",) if probe else ("fp32", "bf16")
+
+        backend = NoBf16("nvidia-auto", "Fake GPU", "auto")
+        seen: list[tuple[Any, str]] = []
+        real_fit = fitter.fit
+
+        def fake_fit(*args: Any, **kwargs: Any) -> FitOutput:
+            seen.append((kwargs["backend"], kwargs["precision"]))
+            return real_fit(*args, **{**kwargs, "device": "cpu", "backend": None})
+
+        monkeypatch.setattr(fitter, "select_backend", lambda **_kw: backend)
+        monkeypatch.setattr(fitter, "fit", fake_fit)
+        with caplog.at_level(logging.WARNING):
+            make_fitter(tmp_path, device=device, precision="bf16").run(documents=make_docs(40))
+        assert seen == [(backend, "fp32")]
+        assert [r.getMessage() for r in warnings_in(caplog)] == [
+            "precision 'bf16' is not supported on the nvidia-auto backend; using fp32"
+        ]

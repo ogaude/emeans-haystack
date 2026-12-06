@@ -156,10 +156,11 @@ class TestResolvePrecision:
         assert _engine.resolve_precision(fake, "auto", spherical=False) == ("bf16", None)
         assert fake.calls == [{"spherical": False, "probe": True}]
 
-    def test_explicit_does_not_probe(self) -> None:
-        fake = FakeGpuBackend(("fp32", "bf16"))
-        assert _engine.resolve_precision(fake, "bf16", spherical=True) == ("bf16", None)
-        assert fake.calls == [{"spherical": True, "probe": False}]
+    @pytest.mark.parametrize("precision", ["bf16", "fp16"])
+    def test_explicit_probes(self, precision: str) -> None:
+        fake = FakeGpuBackend(("fp32", "bf16", "fp16"))
+        assert _engine.resolve_precision(fake, precision, spherical=True) == (precision, None)
+        assert fake.calls == [{"spherical": True, "probe": True}]
 
     def test_explicit_unsupported_falls_back_with_message(self) -> None:
         fake = FakeGpuBackend(("fp32", "bf16"))

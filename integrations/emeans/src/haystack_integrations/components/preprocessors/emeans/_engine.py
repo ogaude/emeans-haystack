@@ -57,8 +57,10 @@ def resolve_precision(backend: Any, requested: str, *, spherical: bool) -> tuple
     """
     Resolve the requested precision against what the selected backend supports.
 
-    `"auto"` picks bf16 when a probe says the backend supports it, otherwise fp32 without a warning. An explicit
-    precision the backend does not list falls back to fp32 and returns a warning text for the caller to log.
+    Any precision but fp32 is checked with emeans-core's probe, a small training run cached per process: without it
+    the answer can be a static table that lists precisions the GPU cannot run. `"auto"` picks bf16 when the probe
+    passes, otherwise fp32 without a warning. An explicit precision that does not pass falls back to fp32 on the same
+    backend and returns a warning text for the caller to log.
 
     :param backend: The `emeans_core.Backend` chosen for the fit.
     :param requested: `"auto"`, `"fp32"`, `"bf16"` or `"fp16"`.
@@ -67,12 +69,12 @@ def resolve_precision(backend: Any, requested: str, *, spherical: bool) -> tuple
     """
     if requested == "fp32":
         return "fp32", None
+    supported = backend.supported_precisions(spherical=spherical, probe=True)
+    wanted = "bf16" if requested == "auto" else requested
+    if wanted in supported:
+        return wanted, None
     if requested == "auto":
-        supported = backend.supported_precisions(spherical=spherical, probe=True)
-        return ("bf16" if "bf16" in supported else "fp32"), None
-    supported = backend.supported_precisions(spherical=spherical, probe=False)
-    if requested in supported:
-        return requested, None
+        return "fp32", None
     return "fp32", f"precision '{requested}' is not supported on the {backend.name} backend; using fp32"
 
 
