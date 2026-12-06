@@ -6,7 +6,7 @@ import os
 from typing import Any, Literal
 
 import numpy as np
-from emeans_core import fit, prepare, select_backend
+from emeans_core import fit, prepare
 from haystack import Document, component, default_from_dict, default_to_dict, logging
 
 from haystack_integrations.components.preprocessors.emeans._engine import (
@@ -15,6 +15,7 @@ from haystack_integrations.components.preprocessors.emeans._engine import (
     fit_report,
     map_device,
     resolve_precision,
+    select_backend,
 )
 from haystack_integrations.components.preprocessors.emeans._model import UNIT_NORM_TOLERANCE, save_model
 from haystack_integrations.components.preprocessors.emeans._utils import (
@@ -33,6 +34,7 @@ logger = logging.getLogger(__name__)
 _PRECISIONS = ("auto", "fp32", "bf16", "fp16")
 _MIN_USABLE_DOCUMENTS = 2
 _EMPTY_CENTROID_NORM = 0.5
+_FIT_FALLBACKS = ("gpu_memory", "gpu_error")  # CPU fallbacks decided during the fit, after the backend was selected
 
 
 @component
@@ -235,6 +237,9 @@ class EmeansFitter:
             backend=backend,
         )
         report = fit_report(out)
+        if report["fallback_code"] in _FIT_FALLBACKS:
+            # emeans-core logs these once per process only, so the first one in a process appears twice.
+            logger.warning("{reason}", reason=report["fallback_reason"])
         # The GPU engine does not check its data for NaN or infinity, and NaN passes every norm comparison below.
         # Check finiteness first, on every backend, so the fitter never writes a model its own loader refuses.
         finite_rows = np.isfinite(out.centroids).all(axis=1)

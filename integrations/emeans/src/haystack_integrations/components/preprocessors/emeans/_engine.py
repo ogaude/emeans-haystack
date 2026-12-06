@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """
-Haystack-side helpers around emeans-core: device names, precision resolution, fit report and AMD hint.
+Haystack-side helpers around emeans-core: device names, backend selection warnings, precision, fit report, AMD hint.
 
 This module imports neither torch nor faiss; `emeans_core` itself loads them lazily.
 """
@@ -12,11 +12,17 @@ import sys
 import warnings
 from typing import Any
 
-from emeans_core import FitOutput, backend_info
+from emeans_core import Backend, EnvInfo, FitOutput, GpuRung, backend_info, default_rungs
+from emeans_core import select_backend as core_select_backend
+from haystack import logging
+
+logger = logging.getLogger(__name__)
 
 DEVICES: tuple[str, ...] = ("auto", "cpu", "gpu", "rocm", "cuda")
 
 _CUDA_WARNED: set[str] = set()  # holds "cuda" once the deprecation warning was emitted in this process
+_NATIVE_NOTES_WARNED: set[str] = set()  # notes already logged; only "Triton rung failed, using native" is logged once
+_STOCK_ENGINE = "faiss"  # `Backend.engine` of the stock faiss e-means engine on the GPU
 
 # `pip install emeans-core[rocm]` installs emeans-rocm, so this wording stays valid.
 _EMEANS_ROCM_HINT = "(pip install emeans-rocm for Triton kernels and BF16/FP16 on RX 9000 GPUs)"
@@ -25,6 +31,7 @@ _EMEANS_ROCM_HINT = "(pip install emeans-rocm for Triton kernels and BF16/FP16 o
 def _reset_warnings() -> None:
     """Forget which once-per-process warnings were emitted (used by tests)."""
     _CUDA_WARNED.clear()
+    _NATIVE_NOTES_WARNED.clear()
 
 
 def map_device(device: str) -> str:
@@ -51,6 +58,76 @@ def map_device(device: str) -> str:
             stacklevel=3,
         )
     return "gpu"
+
+
+class _RecordingRung:
+    """
+    A GPU rung that notes when its probe raises, which emeans-core's rungs do only when out of GPU memory.
+
+    emeans-core reports such a rung in its own log line but not on the `Backend` it returns.
+    """
+
+    def __init__(self, rung: GpuRung, raised: list[str]) -> None:
+        self._rung = rung
+        self._raised = raised
+        self.name = rung.name
+        self.assignment_backend = rung.assignment_backend
+        self.engine: str | None = getattr(rung, "engine", None)
+
+    def applies(self, env: EnvInfo) -> bool:
+        applies = getattr(self._rung, "applies", None)
+        return applies is None or bool(applies(env))
+
+    def usable(self, env: EnvInfo) -> str | None:
+        try:
+            return self._rung.usable(env)
+        except Exception:
+            self._raised.append(self.name)
+            raise
+
+
+def select_backend(*, device: str, n: int, k: int, gpu_threshold: float, warn: bool = True) -> Backend:
+    """
+    Select the backend with emeans-core and log what the user should know about the choice, on every call.
+
+    emeans-core logs each selection warning once per process, so its warnings are turned off here and logged by this
+    function instead.
+
+    :param device: A device name of emeans-core, from `map_device`.
+    :param n: Number of embeddings.
+    :param k: Number of clusters.
+    :param gpu_threshold: With `device="auto"`, a GPU is considered only when `n * k` reaches this value.
+    :param warn: Log the warnings. Pass `False` when the same run logs them elsewhere.
+    :returns: The backend emeans-core chose.
+    :raises RuntimeError: If an explicit GPU device is requested and no GPU backend is usable.
+    """
+    out_of_memory: list[str] = []
+    rungs = [_RecordingRung(rung, out_of_memory) for rung in default_rungs()]
+    backend = core_select_backend(device=device, n=n, k=k, gpu_threshold=gpu_threshold, rungs=rungs, warn=False)
+    if warn:
+        _log_selection(backend, out_of_memory)
+    return backend
+
+
+def _log_selection(backend: Backend, out_of_memory: list[str]) -> None:
+    """Log the selection warnings of 0.1.3: each run, except the native-instead-of-Triton note (once per process)."""
+    reason = backend.fallback_reason
+    if backend.kind == "gpu":
+        if out_of_memory:
+            logger.warning(
+                "GPU probe ran out of memory on {rungs}; using {rung}",
+                rungs=", ".join(out_of_memory),
+                rung=backend.name,
+            )
+        if reason is not None and (backend.engine == _STOCK_ENGINE or reason not in _NATIVE_NOTES_WARNED):
+            _NATIVE_NOTES_WARNED.add(reason)
+            logger.warning("{reason}", reason=reason)
+        return
+    # A machine without a GPU or without PyTorch uses the CPU silently; a GPU that cannot be used is worth a warning.
+    if backend.fallback_code == "no_gpu_backend" or (
+        backend.fallback_code == "no_gpu" and backend_info()["gpu_problem"] is not None
+    ):
+        logger.warning("{reason}", reason=reason)
 
 
 def resolve_precision(backend: Any, requested: str, *, spherical: bool) -> tuple[str, str | None]:

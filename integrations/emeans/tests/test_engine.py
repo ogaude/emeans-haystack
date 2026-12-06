@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import logging
 import math
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from typing import Any
 import emeans_core
 import numpy as np
 import pytest
-from emeans_core import Backend, FitOutput
+from emeans_core import Backend, EnvInfo, FitOutput, _select
 
 from haystack_integrations.components.preprocessors.emeans import _engine
 
@@ -126,6 +127,92 @@ class TestMapDevice:
 
     def test_devices_contents(self) -> None:
         assert {"gpu", "rocm", "cuda"} <= set(_engine.DEVICES)
+
+
+class FakeRung:
+    """A GPU rung whose probe passes (`None`), fails with a reason, or raises."""
+
+    def __init__(
+        self, name: str, outcome: str | Exception | None, assignment_backend: str = "auto", engine: str | None = None
+    ) -> None:
+        self.name = name
+        self.assignment_backend = assignment_backend
+        self.engine = engine
+        self._outcome = outcome
+
+    def usable(self, _env: EnvInfo) -> str | None:
+        if isinstance(self._outcome, Exception):
+            raise self._outcome
+        return self._outcome
+
+
+class TestSelectBackendWarnings:
+    """What 0.1.3 logged on every run is logged on every run, as one line."""
+
+    @staticmethod
+    def _select(
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        env: EnvInfo,
+        rungs: tuple[FakeRung, ...] = (),
+        warn: bool = True,
+    ) -> list[list[str]]:
+        """Select a backend three times and return the warnings of each call, emeans-core's included."""
+        monkeypatch.setattr(_select, "detect_environment", lambda: env)
+        monkeypatch.setattr(_engine, "default_rungs", lambda: rungs)
+        calls = []
+        for _ in range(3):
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                _engine.select_backend(device="auto", n=100, k=4, gpu_threshold=1, warn=warn)
+            calls.append([r.getMessage() for r in caplog.records])
+        return calls
+
+    def test_unusable_gpu_is_reported_every_time(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        env = EnvInfo(True, False, False, False, mismatch_reason="AMD GPU found but PyTorch is not a ROCm build")
+        expected = ["AMD GPU found but PyTorch is not a ROCm build; used the CPU"]
+        assert self._select(monkeypatch, caplog, env) == [expected] * 3
+
+    @pytest.mark.parametrize("torch_importable", [True, False])
+    def test_machine_without_gpu_is_silent(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, torch_importable: bool
+    ) -> None:
+        env = EnvInfo(torch_importable, False, False, False)
+        assert self._select(monkeypatch, caplog, env) == [[]] * 3
+
+    def test_no_usable_rung_is_reported_every_time(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        env = EnvInfo(True, True, False, False, "Fake GPU")
+        calls = self._select(monkeypatch, caplog, env, (FakeRung("native", "kernel failed"),))
+        assert calls == [["no GPU backend usable: native: kernel failed; used the CPU"]] * 3
+
+    def test_warn_false_is_silent(self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+        env = EnvInfo(True, True, False, False, "Fake GPU")
+        calls = self._select(monkeypatch, caplog, env, (FakeRung("native", "kernel failed"),), warn=False)
+        assert calls == [[]] * 3
+
+    def test_probe_out_of_memory_is_reported_every_time(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        env = EnvInfo(True, True, False, False, "Fake GPU")
+        rungs = (FakeRung("nvidia-auto", MemoryError("full")), FakeRung("nvidia-triton", None, "triton"))
+        calls = self._select(monkeypatch, caplog, env, rungs)
+        assert calls == [["GPU probe ran out of memory on nvidia-auto; using nvidia-triton"]] * 3
+
+    def test_stock_engine_is_reported_every_time_and_native_rung_once(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        env = EnvInfo(True, True, True, True, "Fake GPU")
+        triton = FakeRung("rocm-triton", "kernel failed")
+        stock = self._select(monkeypatch, caplog, env, (triton, FakeRung("native-stock", None, "native", "faiss")))
+        assert [len(call) for call in stock] == [1, 1, 1]
+        assert "stock faiss e-means engine" in stock[2][0]
+        native = self._select(monkeypatch, caplog, env, (triton, FakeRung("native", None, "native")))
+        assert [len(call) for call in native] == [1, 0, 0]
+        assert "using native FP32" in native[0][0]
 
 
 class TestResolvePrecision:

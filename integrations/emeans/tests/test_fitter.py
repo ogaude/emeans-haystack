@@ -13,6 +13,7 @@ import faiss
 import numpy as np
 import pytest
 from emeans_core import Backend, FitOutput
+from emeans_core import _backend as core_backend
 from haystack import Document
 
 from haystack_integrations.components.preprocessors.emeans import EmeansFitter, _engine, fitter
@@ -499,6 +500,49 @@ class TestReportedFallback:
         stats = make_fitter(tmp_path).run(documents=make_docs(40))["stats"]
         assert stats["fallback_reason"] == "used the native rung"
         assert stats["rung"] == "native"
+
+
+class TestFitFallbackWarnings:
+    def test_gpu_error_is_reported_on_every_run(
+        self,
+        tmp_path: Path,
+        make_docs: MakeDocs,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def failing_fit_gpu(*_args: Any, **_kwargs: Any) -> FitOutput:
+            msg = "kernel crashed"
+            raise RuntimeError(msg)
+
+        monkeypatch.setattr(fitter, "select_backend", lambda **_kw: Backend("nvidia-auto", "Fake GPU", "auto"))
+        monkeypatch.setattr(core_backend, "_fit_gpu", failing_fit_gpu)
+        component = make_fitter(tmp_path, precision="fp32", overwrite=True)
+        for _ in range(3):
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                stats = component.run(documents=make_docs(40))["stats"]
+            assert stats["fallback_code"] == "gpu_error"
+            # emeans-core adds its own line for the first failure in a process.
+            ours = [r.getMessage() for r in warnings_in(caplog) if r.name == fitter.__name__]
+            assert ours == [stats["fallback_reason"]]
+            assert "kernel crashed" in ours[0]
+
+    @pytest.mark.parametrize(
+        ("code", "n_warnings"), [("gpu_memory", 1), ("no_gpu", 0), ("no_gpu_backend", 0), (None, 0)]
+    )
+    def test_only_fallbacks_decided_by_the_fit_are_reported_after_it(
+        self,
+        tmp_path: Path,
+        make_docs: MakeDocs,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        code: str | None,
+        n_warnings: int,
+    ) -> None:
+        _wrapped_fit(monkeypatch, fallback_code=code, fallback_reason="the reason")
+        with caplog.at_level(logging.WARNING):
+            make_fitter(tmp_path).run(documents=make_docs(40))
+        assert len(warnings_in(caplog)) == n_warnings
 
 
 class TestFitLogHint:

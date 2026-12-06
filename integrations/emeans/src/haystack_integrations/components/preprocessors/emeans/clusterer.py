@@ -7,10 +7,10 @@ from dataclasses import replace
 from typing import Any, Literal
 
 import numpy as np
-from emeans_core import l2_normalize, make_assigner, select_backend
+from emeans_core import l2_normalize, make_assigner
 from haystack import Document, component, default_from_dict, default_to_dict, logging
 
-from haystack_integrations.components.preprocessors.emeans._engine import DEVICES, map_device
+from haystack_integrations.components.preprocessors.emeans._engine import DEVICES, map_device, select_backend
 from haystack_integrations.components.preprocessors.emeans._model import EmeansModel, ModelCache, load_model
 from haystack_integrations.components.preprocessors.emeans._utils import (
     check_bool,
@@ -202,7 +202,8 @@ class EmeansDocumentClusterer:
         core_device = map_device(self.device)
         if core_device in ("gpu", "rocm"):
             # Fail before _ensure_model, which may auto-fit and write a model file; k does not matter here.
-            select_backend(device=core_device, n=len(positions), k=1, gpu_threshold=self.gpu_threshold)
+            # The auto-fit or the selection below logs any warning.
+            select_backend(device=core_device, n=len(positions), k=1, gpu_threshold=self.gpu_threshold, warn=False)
         model, fit_warned = self._ensure_model(path, documents)
         if x.shape[1] != model.d:
             msg = f"Embedding dimension mismatch: documents have dimension {x.shape[1]}, but the model has {model.d}"

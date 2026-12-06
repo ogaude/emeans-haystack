@@ -587,6 +587,19 @@ class TestFitIfMissingWarnsOnce:
             comp.run(documents=docs)
         assert len(self._fallback_warnings(caplog)) == 1
 
+    def test_every_run_warns_once(
+        self, docs: list[Document], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        self._broken_gpu(monkeypatch)
+        comp = EmeansDocumentClusterer(
+            model_path=str(tmp_path / "r.npz"), gpu_threshold=1, fit_if_missing=True, fit_params={"k": 3}
+        )
+        for _ in range(3):  # the first run fits and assigns, the others only assign
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                comp.run(documents=docs)
+            assert len(self._fallback_warnings(caplog)) == 1
+
     def test_assign_after_auto_fit_with_other_device_settings_warns_once(
         self, docs: list[Document], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -601,7 +614,7 @@ class TestFitIfMissingWarnsOnce:
             comp.run(documents=docs)
         assert len(self._fallback_warnings(caplog)) == 1
 
-    def test_post_fit_selection_asks_core_to_stay_quiet_only_after_a_matching_fit(
+    def test_post_fit_selection_stays_quiet_only_after_a_matching_fit(
         self, docs: list[Document], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         seen: list[bool] = []
