@@ -11,16 +11,13 @@ from typing import Any
 
 import numpy as np
 import pytest
+from emeans_core import Backend, make_assigner
+from emeans_core import _backend as core_backend
+from emeans_core import _select as core_select
 from haystack import Document
 
-from haystack_integrations.components.preprocessors.emeans import EmeansDocumentClusterer, EmeansFitter, _backend
+from haystack_integrations.components.preprocessors.emeans import EmeansDocumentClusterer, EmeansFitter, _engine
 from haystack_integrations.components.preprocessors.emeans import clusterer as clusterer_module
-from haystack_integrations.components.preprocessors.emeans._backend import (
-    BackendChoice,
-    EnvInfo,
-    assigner_for,
-    cpu_assigner,
-)
 from haystack_integrations.components.preprocessors.emeans._model import load_model
 
 MakeDocs = Callable[..., list[Document]]
@@ -269,16 +266,33 @@ class TestBatchAndDevice:
         with pytest.raises(ValueError, match=name):
             EmeansDocumentClusterer(model_path="m.npz", **{name: bad})  # type: ignore[arg-type]
 
-    def test_cuda_without_gpu_backend(self, docs: list[Document], spherical_model: str) -> None:
-        with pytest.raises(RuntimeError, match="no GPU backend usable"):
-            EmeansDocumentClusterer(model_path=spherical_model, device="cuda").run(documents=docs)
+    @pytest.mark.parametrize("device", ["gpu", "rocm", "cuda"])
+    def test_gpu_device_without_gpu(self, docs: list[Document], spherical_model: str, device: str) -> None:
+        _engine._reset_warnings()
+        comp = EmeansDocumentClusterer(model_path=spherical_model, device=device)  # type: ignore[arg-type]
+        with pytest.raises(RuntimeError, match="was requested but no usable GPU"):
+            comp.run(documents=docs)
 
-    def test_cuda_without_gpu_does_not_auto_fit(self, docs: list[Document], tmp_path: Path) -> None:
+    @pytest.mark.parametrize("device", ["gpu", "rocm", "cuda"])
+    def test_gpu_device_without_gpu_does_not_auto_fit(self, docs: list[Document], tmp_path: Path, device: str) -> None:
+        _engine._reset_warnings()
         target = tmp_path / "never.npz"
-        comp = EmeansDocumentClusterer(model_path=str(target), device="cuda", fit_if_missing=True, fit_params={"k": 3})
-        with pytest.raises(RuntimeError, match="no GPU backend usable"):
+        comp = EmeansDocumentClusterer(
+            model_path=str(target),
+            device=device,  # type: ignore[arg-type]
+            fit_if_missing=True,
+            fit_params={"k": 3},
+        )
+        with pytest.raises(RuntimeError, match="was requested but no usable GPU"):
             comp.run(documents=docs)
         assert not target.exists()
+
+    def test_cuda_warns_deprecation(self, docs: list[Document], spherical_model: str) -> None:
+        _engine._reset_warnings()
+        comp = EmeansDocumentClusterer(model_path=spherical_model, device="cuda")
+        with pytest.warns(DeprecationWarning, match="device='cuda' is deprecated"):
+            with pytest.raises(RuntimeError):
+                comp.run(documents=docs)
 
     def test_auto_with_low_threshold_runs_on_cpu(
         self, docs: list[Document], spherical_model: str, caplog: pytest.LogCaptureFixture
@@ -293,44 +307,88 @@ class TestBatchAndDevice:
             EmeansDocumentClusterer(device="tpu")  # type: ignore[arg-type]
 
 
-class TestAssignerSelection:
-    def test_cpu_choice_gives_cpu_assigner_output(self, spherical_model: str, docs: list[Document]) -> None:
-        model = load_model(spherical_model)
-        choice = BackendChoice("cpu", "cpu", None)
-        x = _matrix(docs)[:20].astype(np.float32)
-        x /= np.linalg.norm(x, axis=1, keepdims=True)
-        got = assigner_for(choice, model.centroids, spherical=True).assign(x)
-        want = cpu_assigner(model.centroids, spherical=True).assign(x)
-        np.testing.assert_array_equal(got[1], want[1])
-        np.testing.assert_array_equal(got[0], want[0])
+class _Counting:
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.calls: list[int] = []
 
-    def test_run_passes_choice_and_chunks(
+    def assign(self, x: np.ndarray) -> Any:
+        self.calls.append(len(x))
+        return self._inner.assign(x)
+
+
+class TestAssignerSelection:
+    @staticmethod
+    def _patch(monkeypatch: pytest.MonkeyPatch, backend: Backend) -> tuple[list[dict[str, Any]], list[_Counting]]:
+        built: list[dict[str, Any]] = []
+        assigners: list[_Counting] = []
+
+        def fake_make_assigner(centroids: np.ndarray, *, spherical: bool, backend: Any = None) -> _Counting:
+            built.append({"centroids": centroids, "spherical": spherical, "backend": backend})
+            assigners.append(_Counting(make_assigner(centroids, spherical=spherical)))
+            return assigners[-1]
+
+        monkeypatch.setattr(clusterer_module, "select_backend", lambda **_kw: backend)
+        monkeypatch.setattr(clusterer_module, "make_assigner", fake_make_assigner)
+        return built, assigners
+
+    def test_cpu_backend_uses_the_core_assigner(self, spherical_model: str, docs: list[Document]) -> None:
+        out = EmeansDocumentClusterer(model_path=spherical_model, device="cpu").run(documents=docs)["documents"]
+        model = load_model(spherical_model)
+        x = _matrix(docs).astype(np.float64)
+        x /= np.linalg.norm(x, axis=1, keepdims=True)
+        _, labels = make_assigner(model.centroids, spherical=True).assign(x)
+        assert [d.meta["cluster_id"] for d in out] == [int(label) for label in labels]
+
+    def test_run_passes_backend_and_chunks(
         self, docs: list[Document], spherical_model: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fifty = docs[:50]
         expected = EmeansDocumentClusterer(model_path=spherical_model).run(documents=fifty)["documents"]
-        choice = BackendChoice("native", "Fake GPU", None, requested="native")
-        seen: list[tuple[BackendChoice, bool]] = []
-        calls: list[int] = []
-
-        class _Counting:
-            def __init__(self, inner: Any) -> None:
-                self._inner = inner
-
-            def assign(self, x: np.ndarray) -> Any:
-                calls.append(len(x))
-                return self._inner.assign(x)
-
-        def _fake_assigner_for(backend: BackendChoice, centroids: np.ndarray, *, spherical: bool) -> Any:
-            seen.append((backend, spherical))
-            return _Counting(cpu_assigner(centroids, spherical=spherical))
-
-        monkeypatch.setattr(clusterer_module, "select_backend", lambda **_kw: choice)
-        monkeypatch.setattr(clusterer_module, "assigner_for", _fake_assigner_for)
+        backend = Backend("rocm-triton", "Fake GPU", "auto")
+        built, assigners = self._patch(monkeypatch, backend)
         out = EmeansDocumentClusterer(model_path=spherical_model, batch_size=16).run(documents=fifty)["documents"]
-        assert seen == [(choice, True)]
-        assert len(calls) == 4
+        assert len(built) == 1
+        assert built[0]["backend"] is backend
+        assert built[0]["spherical"] is True
+        np.testing.assert_array_equal(built[0]["centroids"], load_model(spherical_model).centroids)
+        assert len(assigners[0].calls) == 4
         assert [d.meta["cluster_id"] for d in out] == [d.meta["cluster_id"] for d in expected]
+
+    def test_assigner_is_built_once_per_model_and_backend(
+        self, docs: list[Document], spherical_model: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        built, _ = self._patch(monkeypatch, Backend("rocm-triton", "Fake GPU", "auto"))
+        comp = EmeansDocumentClusterer(model_path=spherical_model)
+        comp.run(documents=docs)
+        comp.run(documents=docs)
+        assert len(built) == 1
+
+    def test_overwritten_model_file_rebuilds_the_assigner(
+        self, docs: list[Document], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "r.npz"
+        _fit(path, docs)
+        built, _ = self._patch(monkeypatch, Backend("rocm-triton", "Fake GPU", "auto"))
+        comp = EmeansDocumentClusterer(model_path=str(path))
+        comp.run(documents=docs)
+        _fit(path, docs, k=3, overwrite=True)
+        os.utime(path, ns=(1, 1))
+        comp.run(documents=docs)
+        assert len(built) == 2
+        assert built[1]["centroids"].shape[0] == 3
+
+    def test_different_backend_rebuilds_the_assigner(
+        self, docs: list[Document], spherical_model: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        current = {"backend": Backend("rocm-triton", "Fake GPU", "auto")}
+        built, _ = self._patch(monkeypatch, current["backend"])
+        monkeypatch.setattr(clusterer_module, "select_backend", lambda **_kw: current["backend"])
+        comp = EmeansDocumentClusterer(model_path=spherical_model)
+        comp.run(documents=docs)
+        current["backend"] = Backend("native", "Fake GPU", "native")
+        comp.run(documents=docs)
+        assert len(built) == 2
 
 
 class TestSerialisation:
@@ -489,17 +547,35 @@ class TestFitIfMissingDeviceInheritance:
         assert seen[-1]["gpu_threshold"] == 5.0
 
 
+class TestDeviceNames:
+    @pytest.mark.parametrize("device", ["auto", "cpu", "gpu", "rocm", "cuda"])
+    def test_accepted_and_round_trip_keeps_the_string(self, device: str) -> None:
+        comp = EmeansDocumentClusterer(model_path="m.npz", device=device)  # type: ignore[arg-type]
+        assert comp.device == device
+        data = comp.to_dict()
+        assert data["init_parameters"]["device"] == device
+        assert EmeansDocumentClusterer.from_dict(data).device == device
+
+    def test_invalid_name(self) -> None:
+        with pytest.raises(ValueError, match="device must be one of"):
+            EmeansDocumentClusterer(device="tpu")  # type: ignore[arg-type]
+
+
 class TestFitIfMissingWarnsOnce:
     @staticmethod
     def _broken_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
-        env = EnvInfo(False, False, False, False, None, None, None, mismatch_reason="PyTorch could not be imported")
-        monkeypatch.setattr(_backend, "detect_environment", lambda: env)
+        env = core_select.EnvInfo(
+            False, False, False, False, None, None, None, mismatch_reason="PyTorch could not be imported"
+        )
+        monkeypatch.setattr(core_select, "detect_environment", lambda: env)
+        monkeypatch.setattr(core_backend, "_logged", set())
 
     @staticmethod
     def _fallback_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
-        return [r for r in caplog.records if r.levelname == "WARNING" and "no GPU backend usable" in r.getMessage()]
+        return [
+            r for r in caplog.records if r.levelname == "WARNING" and "PyTorch could not be imported" in r.getMessage()
+        ]
 
-    @pytest.mark.skip(reason="fit now runs on emeans-core; reworked with the clusterer switch")
     def test_auto_fit_and_assign_warn_once(
         self, docs: list[Document], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -511,7 +587,7 @@ class TestFitIfMissingWarnsOnce:
             comp.run(documents=docs)
         assert len(self._fallback_warnings(caplog)) == 1
 
-    def test_assign_still_warns_when_the_fit_used_other_device_settings(
+    def test_assign_after_auto_fit_with_other_device_settings_warns_once(
         self, docs: list[Document], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
         self._broken_gpu(monkeypatch)
@@ -524,3 +600,27 @@ class TestFitIfMissingWarnsOnce:
         with caplog.at_level(logging.WARNING):
             comp.run(documents=docs)
         assert len(self._fallback_warnings(caplog)) == 1
+
+    def test_post_fit_selection_asks_core_to_stay_quiet_only_after_a_matching_fit(
+        self, docs: list[Document], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[bool] = []
+        real = clusterer_module.select_backend
+
+        def recording(**kwargs: Any) -> Backend:
+            seen.append(kwargs.get("warn", True))
+            return real(**kwargs)
+
+        monkeypatch.setattr(clusterer_module, "select_backend", recording)
+        same = EmeansDocumentClusterer(model_path=str(tmp_path / "s.npz"), fit_if_missing=True, fit_params={"k": 3})
+        same.run(documents=docs)
+        assert seen == [False]
+        seen.clear()
+        other = EmeansDocumentClusterer(
+            model_path=str(tmp_path / "o.npz"), fit_if_missing=True, fit_params={"k": 3, "device": "cpu"}
+        )
+        other.run(documents=docs)
+        assert seen == [True]
+        seen.clear()
+        other.run(documents=docs)
+        assert seen == [True]
