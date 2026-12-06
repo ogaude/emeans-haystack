@@ -159,16 +159,22 @@ FitFn = Callable[..., tuple[np.ndarray, dict[str, Any]]]
 
 def _fit_model(x: np.ndarray, init: np.ndarray, *, k: int, spherical: bool, seed: int, precision: str) -> Any:
     from emeans_core import fit, select_backend  # noqa: PLC0415
-    from haystack_integrations.components.preprocessors.emeans._engine import fit_report  # noqa: PLC0415
+    from haystack_integrations.components.preprocessors.emeans._engine import (  # noqa: PLC0415
+        fit_report,
+        resolve_precision,
+    )
 
     backend = select_backend(device="gpu", n=len(x), k=k, gpu_threshold=0)
+    # As the fitter does: a precision that fails its probe, or any reduced precision on the native rung, trains in
+    # FP32, and `_variant` then records it as `precision_fallback`.
+    used, _ = resolve_precision(backend, precision, spherical=spherical)
     out = fit(
         x,
         k,
         spherical=spherical,
         seed=seed,
         device="gpu",
-        precision=precision,
+        precision=used,
         nepochs=NEPOCHS,
         deterministic=True,
         gpu_threshold=0,
@@ -212,13 +218,25 @@ def _variant(
     return out
 
 
+def _failed_variant(error: Exception, requested: str) -> dict[str, Any]:
+    """Record a reduced-precision fit that raised, so the other fits of its cell are kept."""
+    return {
+        "status": "failed",
+        "reason": f"{type(error).__name__}: {error}"[-TAIL_CHARS:],
+        "nonfinite": False,
+        "precision_requested": requested,
+        "precision_used": None,
+    }
+
+
 def run_cell(
     cell: PCell, *, fit: FitFn | None = None, d: int = DIM, clock: Callable[[], str] | None = None
 ) -> dict[str, Any]:
     """
     Run one precision cell and return its record.
 
-    The five fits run one after another because deterministic mode is process-wide.
+    The five fits run one after another because deterministic mode is process-wide. An FP16 or BF16 fit that raises
+    is recorded as a `failed` variant; an FP32 fit that raises fails the cell, as nothing is left to compare with.
 
     :param cell: The cell.
     :param fit: Trainer `(x, init, *, k, spherical, seed, precision) -> (centroids, info)`; defaults to `_fit_model`.
@@ -234,9 +252,15 @@ def run_cell(
     variants: dict[str, dict[str, Any]] = {}
     reference: dict[str, Any] | None = None
     for name, precision, offset in FITS:
-        c, info = trainer(
-            x, starts[offset], k=cell.k, spherical=spherical, seed=cell.seed + offset, precision=precision
-        )
+        try:
+            c, info = trainer(
+                x, starts[offset], k=cell.k, spherical=spherical, seed=cell.seed + offset, precision=precision
+            )
+        except Exception as error:
+            if precision == "fp32":
+                raise
+            variants[name] = _failed_variant(error, precision)
+            continue
         c = np.asarray(c, dtype=np.float32)
         if name == "reference":
             reference = _variant(c, info, precision, x, None)

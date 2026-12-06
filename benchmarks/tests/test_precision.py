@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import dataclasses
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 
 import precision
 from precision import PCell, precision_grid, precision_smoke_grid, prepare, run, run_cell
+from report import aggregate_precision, spike_contradictions
 
 
 def test_precision_grid_full() -> None:
@@ -92,6 +94,77 @@ def test_variant_assertions() -> None:
     assert record["variants"]["fp16"]["nonfinite"] is True
     assert record["variants"]["fp16"]["status"] == "nonfinite"
     assert record["variants"]["bf16"]["nonfinite"] is False
+
+
+def _fake_core(monkeypatch: pytest.MonkeyPatch, *, rung: str, kind: str, passing: tuple[str, ...]) -> list[str]:
+    """Replace emeans-core's GPU selection and fit; return the list of precisions the fit is asked for."""
+    import emeans_core  # noqa: PLC0415
+
+    class FakeBackend(emeans_core.Backend):
+        def supported_precisions(self, *, spherical: bool = True, probe: bool = False) -> tuple[str, ...]:
+            if self.assignment_backend == "native":
+                return super().supported_precisions(spherical=spherical, probe=probe)
+            return passing if probe else ("fp32", "bf16", "fp16")
+
+    asked: list[str] = []
+    real_fit = emeans_core.fit
+
+    def fit(x: np.ndarray, k: int, **kwargs: Any) -> Any:
+        asked.append(kwargs["precision"])
+        out = real_fit(x, k, **{**kwargs, "device": "cpu", "backend": None, "precision": "fp32"})
+        return dataclasses.replace(out, precision=kwargs["precision"])
+
+    monkeypatch.setattr(emeans_core, "select_backend", lambda **_kw: FakeBackend(rung, "Fake GPU", kind))
+    monkeypatch.setattr(emeans_core, "fit", fit)
+    return asked
+
+
+@pytest.mark.parametrize(
+    ("rung", "kind", "passing", "expected"),
+    [
+        ("native", "native", (), {"fp16": "precision_fallback", "bf16": "precision_fallback"}),
+        ("rocm-triton", "auto", ("fp32", "bf16"), {"fp16": "precision_fallback", "bf16": "ok"}),
+    ],
+)
+def test_unusable_precision_is_a_fallback_variant(
+    monkeypatch: pytest.MonkeyPatch, rung: str, kind: str, passing: tuple[str, ...], expected: dict[str, str]
+) -> None:
+    asked = _fake_core(monkeypatch, rung=rung, kind=kind, passing=passing)
+    record = run_cell(_cell(), d=16)
+    assert record["status"] == "ok"
+    assert {name: record["variants"][name]["status"] for name in expected} == expected
+    used = {name: "fp32" if status != "ok" else name for name, status in expected.items()}
+    assert {name: record["variants"][name]["precision_used"] for name in expected} == used
+    assert asked == ["fp32", "fp32", "fp32", used["fp16"], used["bf16"]]
+
+
+def test_raising_precision_keeps_the_rest_of_the_cell() -> None:
+    working = _fake_fit()
+
+    def fit(*args: Any, precision: str, **kwargs: Any) -> Any:
+        if precision == "fp16":
+            msg = "no fp16 kernel"
+            raise RuntimeError(msg)
+        return working(*args, precision=precision, **kwargs)
+
+    record = run_cell(_cell(), fit=fit, d=16)
+    assert record["status"] == "ok"
+    assert record["variants"]["fp16"]["status"] == "failed"
+    assert record["variants"]["fp16"]["reason"] == "RuntimeError: no fp16 kernel"
+    assert record["variants"]["fp16"]["precision_used"] is None
+    assert record["variants"]["bf16"]["status"] == "ok"
+    (group,) = aggregate_precision([record]).values()
+    assert (group["fp16"]["seeds"], group["fp16"]["excluded"]) == (0, 1)
+    assert any("fp16 failed: RuntimeError: no fp16 kernel" in m for m in spike_contradictions([record]))
+
+
+def test_raising_fp32_fails_the_cell() -> None:
+    def fit(*_args: Any, **_kwargs: Any) -> Any:
+        msg = "no GPU"
+        raise RuntimeError(msg)
+
+    with pytest.raises(RuntimeError, match="no GPU"):
+        run_cell(_cell(), fit=fit, d=16)
 
 
 def test_record_shape_and_baselines() -> None:

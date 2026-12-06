@@ -495,8 +495,8 @@ def aggregate_precision(records: Iterable[dict[str, Any]]) -> dict[PrecisionGrou
     """
     Aggregate precision records over seeds.
 
-    Variants that fell back to another precision or produced non-finite centroids are excluded from the statistics
-    and counted in `excluded`.
+    Variants that failed, fell back to another precision or produced non-finite centroids are excluded from the
+    statistics and counted in `excluded`.
 
     :param records: Records as written by `precision.py`.
     :returns: For each (data, mode, n, k) and variant: seed count, drift_gap median of medians and max of maxima,
@@ -550,6 +550,8 @@ def spike_contradictions(records: Iterable[dict[str, Any]]) -> list[str]:
                     f"{cell}: {name} ran as {entry.get('precision_used')} instead of "
                     f"{entry.get('precision_requested')} (silent fallback)"
                 )
+            if entry.get("status") == "failed":
+                messages.append(f"{cell}: {name} failed: {entry.get('reason')}")
         rerun = (record.get("variants") or {}).get("fp32_rerun") or {}
         if rerun.get("drift_gap_max", 0.0) > 0:
             messages.append(
