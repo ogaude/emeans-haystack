@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from datetime import time as day_time
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -280,6 +281,137 @@ def _append(path: Path, records: list[dict[str, Any]]) -> None:
         os.fsync(handle.fileno())
 
 
+def _parses(line: bytes) -> bool:
+    try:
+        return isinstance(json.loads(line), dict)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return False
+
+
+def malformed_lines(path: Path) -> list[int]:
+    """
+    Return the numbers of the lines of a JSONL file that are not whole records.
+
+    :param path: The file; a missing file has none.
+    :returns: 1-based line numbers: lines that do not parse, and a last line without its newline.
+    """
+    if not path.exists():
+        return []
+    parts = path.read_bytes().split(b"\n")
+    bad = [number for number, line in enumerate(parts[:-1], start=1) if line.strip() and not _parses(line)]
+    if parts[-1]:
+        bad.append(len(parts))
+    return bad
+
+
+def _is_cold(line: bytes) -> bool:
+    record = json.loads(line)
+    return record.get("timing") == "cold" or str(record.get("key", "")).endswith("|cold")
+
+
+def repair_tail(path: Path, scratch: Path) -> None:
+    """
+    Remove what a process killed during `_append` left at the end of a JSONL file.
+
+    A last line without its newline or that does not parse is cut off, and so is a last cold record whose warm
+    partner is missing (its cell runs again). The removed text is appended to `scratch/torn-lines.log`, and the
+    shortened file replaces the old one through a temporary file in the same folder. A clean file is not rewritten.
+
+    :param path: The JSONL file.
+    :param scratch: Folder of the log of removed lines.
+    """
+    if not path.exists():
+        return
+    parts = path.read_bytes().split(b"\n")
+    lines = parts[:-1]
+    removed: list[bytes] = []
+    if parts[-1]:
+        removed.append(parts[-1])
+    last = len(lines) - 1
+    while last >= 0 and not lines[last].strip():
+        last -= 1
+    if last >= 0 and not _parses(lines[last]):
+        removed.insert(0, b"\n".join(lines[last:]))
+        lines = lines[:last]
+        last -= 1
+        while last >= 0 and not lines[last].strip():
+            last -= 1
+    if last >= 0 and _parses(lines[last]) and _is_cold(lines[last]):
+        removed.insert(0, b"\n".join(lines[last:]))
+        lines = lines[:last]
+    if not removed:
+        return
+    scratch.mkdir(parents=True, exist_ok=True)
+    with (scratch / "torn-lines.log").open("ab") as log:
+        for text in removed:
+            log.write(path.name.encode() + b": " + text + b"\n")
+        log.flush()
+        os.fsync(log.fileno())
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("wb") as handle:
+        handle.write(b"".join(line + b"\n" for line in lines))
+        handle.flush()
+        os.fsync(handle.fileno())
+    tmp.replace(path)
+
+
+def grid_status(cells: Sequence[Cell], records: Sequence[dict[str, Any]], scratch: Path) -> list[str]:
+    """
+    List what keeps a grid from being complete.
+
+    :param cells: The cells the grid should hold.
+    :param records: Records read from the results file.
+    :param scratch: Folder of the label files.
+    :returns: One line per problem (missing, failed, timed out or capped cell, missing label file, duplicate record);
+        empty when the grid is complete. A warm record skipped for cost is not a problem.
+    """
+    by_key: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        by_key.setdefault(str(record.get("key")), []).append(record)
+    problems: list[str] = []
+    for cell in cells:
+        found = {timing: by_key.get(f"{cell.key}|{timing}", []) for timing in ("cold", "warm")}
+        if not found["cold"] or not found["warm"]:
+            problems.append(f"missing: {cell.key}")
+            continue
+        for timing, items in found.items():
+            if len(items) > 1:
+                problems.append(f"duplicate {timing} record: {cell.key}")
+            record = items[-1]
+            status = record.get("status")
+            reason = str(record.get("skipped_reason"))
+            if status == "ok" or (timing == "warm" and status == "skipped" and reason == "skipped (cost)"):
+                continue
+            label = {"failed": "failed", "timed_out": "timed out"}.get(str(status))
+            if label is None:
+                label = "capped" if status == "skipped" else f"status {status}"
+            problems.append(f"{label} ({timing}): {cell.key}: {reason}")
+        if _wants_labels(cell) and found["cold"][-1].get("status") == "ok" and not labels_path(scratch, cell).is_file():
+            problems.append(f"missing labels: {cell.key}")
+    return problems
+
+
+def _window(text: str) -> tuple[day_time, day_time]:
+    """Parse `HH:MM-HH:MM` (local time, start before end)."""
+    try:
+        start_text, end_text = text.split("-")
+        start = day_time.fromisoformat(start_text)
+        end = day_time.fromisoformat(end_text)
+    except ValueError as exc:
+        msg = f"expected HH:MM-HH:MM, got {text!r}"
+        raise argparse.ArgumentTypeError(msg) from exc
+    if not start < end:
+        msg = f"the window start must be before its end, got {text!r}"
+        raise argparse.ArgumentTypeError(msg)
+    return start, end
+
+
+def window_open(window: tuple[day_time, day_time], now: day_time | None = None) -> bool:
+    """Return whether local time `now` (default: now) is in `[start, end)` of the window."""
+    current = now if now is not None else datetime.now(UTC).astimezone().time()
+    return window[0] <= current < window[1]
+
+
 def _passes_and_basis(cell: Cell) -> tuple[float, str]:
     if cell.passes is not None:
         return cell.passes, f"probe x {cell.passes:g} passes"
@@ -398,6 +530,7 @@ def run(
     runner: Runner,
     clock: Callable[[], str] = _utc_now,
     keep_centroids: bool = False,
+    may_start: Callable[[], bool] | None = None,
 ) -> int:
     """
     Run every cell not yet finished and append its cold and warm records.
@@ -409,11 +542,15 @@ def run(
     :param runner: Probe, train and score implementation.
     :param clock: Timestamp source.
     :param keep_centroids: Keep saved centroids after scoring.
-    :returns: 0 when the grid finished (skipped, timed-out and failed cells are records, not errors).
+    :param may_start: Asked before each unfinished cell; when it says no, no further cell starts.
+    :returns: 0 when the grid finished (skipped, timed-out and failed cells are records, not errors), or
+        `EXIT_WINDOW_CLOSED` when `may_start` stopped it.
     """
     scratch.mkdir(parents=True, exist_ok=True)
-    done = {r.get("key") for r in _read_jsonl(results)}
     probes_path = scratch / "probes.jsonl"
+    repair_tail(results, scratch)
+    repair_tail(probes_path, scratch)
+    done = {r.get("key") for r in _read_jsonl(results)}
     probes = {r["key"]: float(r["seconds"]) for r in _read_jsonl(probes_path) if "key" in r}
     rates = _Rates()
     cell_list = list(cells)
@@ -424,6 +561,9 @@ def run(
             if cell.setting is None and cell.probe_key in probes:
                 rates.add(cell, probes[cell.probe_key])
             continue
+        if may_start is not None and not may_start():
+            sys.stderr.write(f"[{index}/{total}] window closed, stopping before {cell.key}\n")
+            return EXIT_WINDOW_CLOSED
         records = _run_cell(cell, cap_s, runner, rates, probes, probes_path, clock, keep_centroids)
         _append(results, records)
         sys.stderr.write(f"[{index}/{total}] {records[0]['status']}: {cell.key}\n")
@@ -502,6 +642,20 @@ def _run_cell(
         return fail("failed", str(exc)[-TAIL_CHARS:])
 
 
+def _size(text: str) -> tuple[int, int]:
+    """Parse `NxK` into `(n, k)`."""
+    try:
+        n_text, k_text = text.lower().split("x")
+        n, k = int(n_text), int(k_text)
+    except ValueError as exc:
+        msg = f"expected NxK, got {text!r}"
+        raise argparse.ArgumentTypeError(msg) from exc
+    if not 1 <= k <= n:
+        msg = f"k must be in [1, n], got {text!r}"
+        raise argparse.ArgumentTypeError(msg)
+    return n, k
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--smoke", action="store_true", help="tiny CPU grid, results under scratch/smoke/")
@@ -509,19 +663,62 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--scratch", type=Path, default=BENCH_DIR / "scratch")
     parser.add_argument("--methods", nargs="+", default=None)
     parser.add_argument("--data", nargs="+", default=None)
-    parser.add_argument("--seeds", nargs="+", type=int, default=list(SEEDS))
+    parser.add_argument("--seeds", nargs="+", type=int, default=None, help="default: 0 1 2, or 0 to 9 with --defaults")
     parser.add_argument("--cap-min", type=float, default=DEFAULT_CAP_MIN)
     parser.add_argument("--no-cap", action="store_true")
     parser.add_argument("--timeout-min", type=float, default=None)
     parser.add_argument("--keep-centroids", action="store_true")
     parser.add_argument("--kind", choices=["main", "sweep", "all"], default="all")
+    parser.add_argument("--defaults", action="store_true", help="the small-size grid with four settings per cell")
+    parser.add_argument("--sizes", nargs="+", type=_size, default=None, metavar="NxK", help="with --defaults")
+    parser.add_argument("--settings", nargs="+", choices=list(SETTINGS), default=None, help="with --defaults")
+    parser.add_argument("--window", type=_window, default=None, metavar="HH:MM-HH:MM", help="start cells only then")
+    parser.add_argument("--status", action="store_true", help="run nothing; list missing and failed cells")
     return parser
+
+
+def _usage_error(message: str) -> int:
+    sys.stderr.write(message + "\n")
+    return 2
+
+
+def _print_status(cells: list[Cell], results: Path, scratch: Path) -> int:
+    records = _read_jsonl(results)
+    present = {str(r.get("key")) for r in records}
+    methods = sorted({c.method for c in cells})
+    sys.stdout.write(f"results file: {results}\n")
+    for method in methods:
+        mine = [c for c in cells if c.method == method]
+        finished = sum(1 for c in mine if f"{c.key}|cold" in present and f"{c.key}|warm" in present)
+        sys.stdout.write(f"{method}: expected {len(mine)}, finished {finished}, missing {len(mine) - finished}\n")
+    sys.stdout.write(f"expected {len(cells)} cells in all\n")
+    problems = grid_status(cells, records, scratch)
+    broken = [
+        f"{path}:{number}: malformed line"
+        for path in (results, scratch / "probes.jsonl")
+        for number in malformed_lines(path)
+    ]
+    for line in [*problems, *broken]:
+        sys.stdout.write(line + "\n")
+    return 1 if problems or broken else 0
 
 
 def main() -> int:
     """Run the grid from the command line."""
     args = _parser().parse_args()
-    if args.methods is None:
+    if args.defaults and args.kind != "all":
+        return _usage_error("--defaults cannot be combined with --kind main or sweep")
+    if (args.sizes is not None or args.settings is not None) and not args.defaults:
+        return _usage_error("--sizes and --settings need --defaults")
+    if args.defaults and args.methods is not None:
+        lloyd = [m for m in args.methods if m in METHODS and METHODS[m].engine != "e-means"]
+        if lloyd:
+            return _usage_error(f"--defaults runs e-means methods only, not {lloyd}")
+    if args.methods is not None:
+        methods = list(args.methods)
+    elif args.status:
+        methods = list(METHODS)  # the expected grid does not depend on what this env can run
+    else:
         methods = []
         for name, spec in METHODS.items():
             reason = spec.available()
@@ -529,33 +726,49 @@ def main() -> int:
                 methods.append(name)
             else:
                 sys.stderr.write(f"method {name} unavailable: {reason}\n")
-    else:
-        methods = list(args.methods)
     datasets = list(args.data) if args.data else list(DATASETS)
     for name in datasets:
         if name not in DATASETS:
-            sys.stderr.write(f"unknown dataset {name}\n")
-            return 2
+            return _usage_error(f"unknown dataset {name}")
         reason = DATASETS[name].available()
-        if reason is not None and args.data:
-            sys.stderr.write(f"dataset {name} unavailable: {reason}\n")
-            return 2
-    datasets = [d for d in datasets if DATASETS[d].available() is None]
+        if reason is not None and args.data and not args.status:
+            return _usage_error(f"dataset {name} unavailable: {reason}")
+    if not args.status:
+        datasets = [d for d in datasets if DATASETS[d].available() is None]
     unknown = [m for m in methods if m not in METHODS]
     if unknown:
-        sys.stderr.write(f"unknown methods: {unknown}\n")
-        return 2
+        return _usage_error(f"unknown methods: {unknown}")
 
-    cells = smoke_grid(methods, datasets) if args.smoke else full_grid(methods, datasets, args.seeds)
+    if args.defaults:
+        if args.smoke:
+            cells = defaults_grid(methods, datasets, seeds=(0,), sizes=((1_000, 32),))
+        else:
+            cells = defaults_grid(
+                methods,
+                datasets,
+                seeds=args.seeds if args.seeds is not None else DEFAULTS_SEEDS,
+                sizes=args.sizes if args.sizes is not None else DEFAULTS_SIZES,
+                settings=args.settings if args.settings is not None else tuple(SETTINGS),
+            )
+        default_results = BENCH_DIR / "results" / "defaults.jsonl"
+        smoke_name = "defaults.jsonl"
+    else:
+        seeds = args.seeds if args.seeds is not None else list(SEEDS)
+        cells = smoke_grid(methods, datasets) if args.smoke else full_grid(methods, datasets, seeds)
+        default_results = BENCH_DIR / "results" / "speed.jsonl"
+        smoke_name = "speed.jsonl"
     if args.kind != "all":
         cells = [c for c in cells if c.kind == args.kind]
     scratch: Path = args.scratch / "smoke" if args.smoke else args.scratch
-    results: Path = args.results or (scratch / "speed.jsonl" if args.smoke else BENCH_DIR / "results" / "speed.jsonl")
+    results: Path = args.results or (scratch / smoke_name if args.smoke else default_results)
+    if args.status:
+        return _print_status(cells, results, scratch)
     cap_s = None if args.no_cap else args.cap_min * 60
     if args.timeout_min is not None:
         timeout_s: float | None = args.timeout_min * 60
     else:
         timeout_s = None if cap_s is None else 2 * cap_s
+    window = args.window
     start = time.perf_counter()
     code = run(
         cells,
@@ -564,6 +777,7 @@ def main() -> int:
         cap_s=cap_s,
         runner=SubprocessRunner(scratch, timeout_s),
         keep_centroids=args.keep_centroids,
+        may_start=None if window is None else (lambda: window_open(window)),
     )
     sys.stderr.write(f"grid finished in {time.perf_counter() - start:.1f} s, results in {results}\n")
     return code
