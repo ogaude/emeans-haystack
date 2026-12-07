@@ -19,7 +19,7 @@ from typing import Any, Protocol
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from data import DATASETS, provenance
-from methods import METHODS
+from methods import METHODS, SETTINGS
 
 BENCH_DIR = Path(__file__).resolve().parent
 
@@ -43,6 +43,11 @@ SCHEMA = 1
 SMOKE_N = 10_000
 SMOKE_K = 256
 SMOKE_PASSES = (1, 2)
+# Sizes of the defaults grid (n, k) at 768-d: all have n * k <= 1e7, where emeans-core's own defaults differ.
+DEFAULTS_SIZES = ((1_000, 32), (10_000, 100), (10_000, 1_000), (100_000, 100))
+DEFAULTS_SEEDS = tuple(range(10))
+EXIT_WINDOW_CLOSED = 4
+LABEL_KINDS = frozenset({"main", "defaults"})
 
 
 @dataclass(frozen=True)
@@ -56,6 +61,7 @@ class Cell:
     seed: int
     kind: str
     passes: float | None
+    setting: str | None = None
 
     @property
     def mode(self) -> str:
@@ -66,7 +72,8 @@ class Cell:
     def key(self) -> str:
         """Stable identity of the cell, used for resume."""
         passes = "default" if self.passes is None else f"{self.passes:g}"
-        return f"{self.method}|{self.data}|{self.n}|{self.k}|{self.mode}|{self.seed}|{self.kind}|{passes}"
+        base = f"{self.method}|{self.data}|{self.n}|{self.k}|{self.mode}|{self.seed}|{self.kind}|{passes}"
+        return base if self.setting is None else f"{base}|{self.setting}"
 
     @property
     def probe_key(self) -> str:
@@ -101,6 +108,7 @@ def _order(cells: list[Cell], datasets: Sequence[str], methods: Sequence[str]) -
             methods.index(c.method),
             c.seed,
             c.kind != "main",
+            list(SETTINGS).index(c.setting) if c.setting is not None else -1,
             c.passes or 0,
         ),
     )
@@ -124,6 +132,44 @@ def full_grid(methods: Sequence[str], datasets: Sequence[str], seeds: Sequence[i
         cells += [Cell(m, data, n, k, s, "sweep", float(p)) for m in methods for s in seeds for p in SWEEP_PASSES]
     cells = [c for c in cells if c.n in METHOD_NS.get(c.method, NS)]
     return _order(cells, list(datasets), list(methods))
+
+
+def defaults_grid(
+    methods: Sequence[str],
+    datasets: Sequence[str],
+    seeds: Sequence[int] = DEFAULTS_SEEDS,
+    sizes: Sequence[tuple[int, int]] = DEFAULTS_SIZES,
+    settings: Sequence[str] = tuple(SETTINGS),
+) -> list[Cell]:
+    """
+    Build the defaults grid: every setting of the e-means methods at the small sizes.
+
+    :param methods: Method names; Lloyd baselines are left out (they have no setting).
+    :param datasets: Dataset names.
+    :param seeds: Seeds per cell.
+    :param sizes: `(n, k)` pairs.
+    :param settings: Names from `SETTINGS`.
+    :returns: Cells ordered by dataset, n, k, then method, seed and setting.
+    """
+    emeans = [m for m in methods if METHODS[m].engine == "e-means"]
+    cells = [
+        Cell(m, d, n, k, s, "defaults", SETTINGS[name].nepochs, name)
+        for d in datasets
+        for n, k in sizes
+        for m in emeans
+        for s in seeds
+        for name in settings
+    ]
+    return _order(cells, list(datasets), list(methods))
+
+
+def labels_path(scratch: Path, cell: Cell) -> Path:
+    """Return where the scorer saves the labels of `cell`; the name comes from the cell key, so it is unique."""
+    return scratch / "labels" / (cell.key.replace("|", "_") + ".npy")
+
+
+def _wants_labels(cell: Cell) -> bool:
+    return METHODS[cell.method].engine == "e-means" and cell.kind in LABEL_KINDS
 
 
 def smoke_grid(methods: Sequence[str], datasets: Sequence[str]) -> list[Cell]:
@@ -183,7 +229,9 @@ class SubprocessRunner:
             "--scratch",
             str(self.scratch),
         ]
-        if passes is not None:
+        if cell.setting is not None:
+            args += ["--setting", cell.setting]
+        elif passes is not None:
             args += ["--passes", f"{passes:g}"]
         return args
 
@@ -199,9 +247,10 @@ class SubprocessRunner:
 
     def score(self, cell: Cell, centroids_path: str) -> dict[str, Any]:
         """Score saved centroids with the shared scorer."""
-        return self._call(
-            "score.py", ["--data", cell.data, "--n", str(cell.n), "--d", str(DIM), "--centroids", centroids_path]
-        )
+        args = ["--data", cell.data, "--n", str(cell.n), "--d", str(DIM), "--centroids", centroids_path]
+        if _wants_labels(cell):
+            args += ["--labels-out", str(labels_path(self.scratch, cell))]
+        return self._call("score.py", args)
 
 
 def _utc_now() -> str:
@@ -261,6 +310,12 @@ class _Rates:
         return rate * cell.n * cell.k * passes, f"extrapolated from n={source.n},k={source.k}"
 
 
+def _init_requested(cell: Cell, *, is_emeans: bool) -> str | None:
+    if cell.setting is not None:
+        return SETTINGS[cell.setting].init
+    return "given" if is_emeans else None
+
+
 def _records(
     cell: Cell,
     *,
@@ -281,6 +336,7 @@ def _records(
         if status == "ok" and timing == "warm" and seconds is None:
             rec_status, rec_reason = "skipped", w.get("warm_status", "skipped (cost)")
         info = w.get("info") or {}
+        is_emeans = method.engine == "e-means"
         out.append(
             {
                 "schema": SCHEMA,
@@ -304,6 +360,14 @@ def _records(
                 "kind": cell.kind,
                 "passes_requested": cell.passes,
                 "passes_used": w.get("passes_used"),
+                "setting": cell.setting,
+                "init_requested": _init_requested(cell, is_emeans=is_emeans),
+                "init_used": info.get("init"),
+                "n_train": info.get("n_train"),
+                "unused_threshold": info.get("unused_threshold"),
+                "train_seconds": info.get(f"train_seconds_{timing}") if status == "ok" else None,
+                "assign_seconds": info.get(f"assign_seconds_{timing}") if status == "ok" else None,
+                "imports_timed": cell.setting is None,
                 "seconds": seconds,
                 "transfer_s": w.get("transfer_s"),
                 "objective": (scored or {}).get("objective"),
@@ -357,7 +421,7 @@ def run(
     for index, cell in enumerate(cell_list, start=1):
         if f"{cell.key}|cold" in done and f"{cell.key}|warm" in done:
             sys.stderr.write(f"[{index}/{total}] already done: {cell.key}\n")
-            if cell.probe_key in probes:
+            if cell.setting is None and cell.probe_key in probes:
                 rates.add(cell, probes[cell.probe_key])
             continue
         records = _run_cell(cell, cap_s, runner, rates, probes, probes_path, clock, keep_centroids)
@@ -396,20 +460,24 @@ def _run_cell(
         return fail("skipped", f"not run: est. {_hours(estimate_s):.1f} h")
 
     try:
-        guess = rates.extrapolate(cell)
-        if cap_s is not None and guess is not None and guess[0] > EXTRAPOLATION_FACTOR * cap_s:
-            estimate_s, basis = guess
-            return skipped()
-        if cell.probe_key not in probes:
-            probes[cell.probe_key] = runner.probe(cell)
-            _append(probes_path, [{"key": cell.probe_key, "seconds": probes[cell.probe_key]}])
-        probe_s = probes[cell.probe_key]
-        rates.add(cell, probe_s)
-        passes, basis = _passes_and_basis(cell)
-        estimate_s = probe_s * passes
-        if cap_s is not None and estimate_s > cap_s:
-            return skipped()
-        warm = METHODS[cell.method].device == "gpu" or estimate_s <= WARM_MAX_S
+        if cell.setting is not None:
+            # Small cells: no probe and no cap, always cold and warm.
+            warm = True
+        else:
+            guess = rates.extrapolate(cell)
+            if cap_s is not None and guess is not None and guess[0] > EXTRAPOLATION_FACTOR * cap_s:
+                estimate_s, basis = guess
+                return skipped()
+            if cell.probe_key not in probes:
+                probes[cell.probe_key] = runner.probe(cell)
+                _append(probes_path, [{"key": cell.probe_key, "seconds": probes[cell.probe_key]}])
+            probe_s = probes[cell.probe_key]
+            rates.add(cell, probe_s)
+            passes, basis = _passes_and_basis(cell)
+            estimate_s = probe_s * passes
+            if cap_s is not None and estimate_s > cap_s:
+                return skipped()
+            warm = METHODS[cell.method].device == "gpu" or estimate_s <= WARM_MAX_S
         worker = runner.train(cell, warm=warm)
         path = worker["centroids_path"]
         try:

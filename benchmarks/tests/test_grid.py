@@ -15,8 +15,9 @@ SCHEMA_KEYS = {
     "schema", "key", "timing", "method", "engine", "device", "backend", "precision", "env", "n", "k", "n_x_k", "d",
     "data", "data_id", "mode", "seed", "kind", "passes_requested", "passes_used", "seconds", "transfer_s",
     "objective", "objective_sum", "status", "skipped_reason", "estimate_s", "estimate_basis", "host", "versions",
-    "triton_cache", "timestamp", "subset_seed", "subset_rows_sha256", "rows_normalised", "raw_norm_min",
-    "raw_norm_max",
+    "triton_cache", "timestamp", "setting", "init_requested", "init_used", "n_train", "unused_threshold",
+    "train_seconds", "assign_seconds", "imports_timed",
+    "subset_seed", "subset_rows_sha256", "rows_normalised", "raw_norm_min", "raw_norm_max",
 }  # fmt: skip
 
 
