@@ -16,6 +16,8 @@ BENCH = Path(__file__).resolve().parents[1]
 RESULTS = BENCH / "results"
 OLD = "emeans-rocm 0.2.5"
 NEW = "emeans-rocm 0.2.6"
+TRITON_FILE = "speed-emeans-rocm-0.2.6.jsonl"
+PRE_FILE = "speed-pre-emeans-core.jsonl"
 
 # Timestamps are ISO 8601 with an explicit "+00:00" offset (UTC). The owner's machine runs on CET (UTC+1) in November
 # 2026, so local time is UTC+1. A fixed offset avoids depending on a tz database; the quiet-hours rule is checked in
@@ -43,8 +45,8 @@ def test_bench_gpu_fork_env_pins_emeans_rocm_0_2_6_exactly() -> None:
     assert [d for d in deps if re.match(r"emeans-rocm\b", d)] == ["emeans-rocm==0.2.6"]
 
 
-def test_speed_jsonl_holds_372_ok_triton_records_labelled_0_2_6() -> None:
-    triton = _triton(_load("speed.jsonl"))
+def test_archived_0_2_6_speed_holds_372_ok_triton_records_labelled_0_2_6() -> None:
+    triton = _triton(_load(TRITON_FILE))
     assert len(triton) == 372
     assert {r["method"] for r in triton} == {"emeans-gpu-triton-fp32", "emeans-gpu-triton-bf16"}
     assert {_source(r) for r in triton} == {NEW}
@@ -52,8 +54,8 @@ def test_speed_jsonl_holds_372_ok_triton_records_labelled_0_2_6() -> None:
     assert {r["env"] for r in triton} == {"bench-gpu-fork"}
 
 
-def test_speed_jsonl_triton_has_186_unique_cells_each_cold_and_warm() -> None:
-    triton = _triton(_load("speed.jsonl"))
+def test_archived_0_2_6_speed_has_186_unique_cells_each_cold_and_warm() -> None:
+    triton = _triton(_load(TRITON_FILE))
     keys = [r["key"] for r in triton]
     assert len(set(keys)) == 372  # no duplicate record
     timings: dict[str, set[str]] = {}
@@ -65,8 +67,8 @@ def test_speed_jsonl_triton_has_186_unique_cells_each_cold_and_warm() -> None:
     assert all(t == {"cold", "warm"} for t in timings.values())
 
 
-def test_speed_jsonl_non_triton_records_keep_the_faiss_cpu_label() -> None:
-    rows = [r for r in _load("speed.jsonl") if not r["method"].startswith("emeans-gpu-triton-")]
+def test_pre_emeans_core_speed_records_keep_the_faiss_cpu_label() -> None:
+    rows = [r for r in _load(PRE_FILE) if not r["method"].startswith("emeans-gpu-triton-")]
     native = [r for r in rows if r["method"] == "emeans-gpu-native-fp32"]
     cpu = [r for r in rows if r["method"] == "emeans-cpu"]
     assert len(native) == 186
@@ -112,9 +114,19 @@ def _stamps(rows: list[dict[str, Any]]) -> list[datetime]:
 
 
 def test_0_2_6_runs_stayed_outside_the_23_to_07_quiet_hours() -> None:
-    stamps = _stamps(_triton(_load("speed.jsonl"))) + _stamps(_load("precision.jsonl"))
+    stamps = _stamps(_triton(_load(TRITON_FILE))) + _stamps(_load("precision.jsonl"))
     assert len(stamps) == 372 + 48
     for stamp in stamps:
         for zone in (UTC, CET):
             hour = stamp.astimezone(zone).hour
             assert 7 <= hour < 23, f"{stamp.isoformat()} falls in quiet hours ({zone})"
+
+
+def test_speed_jsonl_holds_only_lloyd_records_and_every_emeans_record_names_its_core() -> None:
+    rows = _load("speed.jsonl")
+    lloyd = [r for r in rows if r["method"] in ("faiss-lloyd", "sklearn-lloyd")]
+    assert len(lloyd) == 294
+    assert Counter(r["method"] for r in lloyd) == {"faiss-lloyd": 186, "sklearn-lloyd": 108}
+    for r in rows:
+        if r["method"] not in ("faiss-lloyd", "sklearn-lloyd"):
+            assert (r.get("versions") or {}).get("emeans_core"), f"no emeans_core in {r['key']}"
