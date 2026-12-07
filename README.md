@@ -25,13 +25,13 @@ The ranker never clusters: it reads the `cluster_id` written at indexing time by
 ## Installation
 
 ```bash
-pip install emeans-haystack                  # CPU: brings haystack-ai, faiss-cpu and numpy
+pip install emeans-haystack                  # CPU: brings haystack-ai, emeans-core, faiss-cpu and numpy
 ```
 
 For development, install from a clone instead: `pip install ./integrations/emeans`.
 
-Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `faiss-cpu>=1.16.0` (the first release that contains
-`faiss.contrib.e_means`), `numpy>=2.0`.
+Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `emeans-core>=0.2,<0.3`, `numpy>=2.0`. emeans-core brings
+`faiss-cpu>=1.16.0`, the first release that contains `faiss.contrib.e_means`.
 
 **GPU, NVIDIA:**
 
@@ -39,15 +39,20 @@ Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `faiss-cpu>=1.16.0` (the
 pip install "emeans-haystack[gpu]"           # adds PyTorch from PyPI (CUDA build)
 ```
 
-**GPU, AMD (ROCm):** install the ROCm build of PyTorch first, from AMD's or PyTorch's ROCm index, then install the
-package **without** `[gpu]`. The `[gpu]` extra pulls the PyPI build of PyTorch, which would replace your ROCm build and
-leave you on CPU.
+**GPU, AMD (ROCm):** install the ROCm build of PyTorch first, from AMD's or PyTorch's ROCm index, then:
+
+```bash
+pip install "emeans-haystack[rocm]"          # after ROCm PyTorch; adds emeans-rocm through emeans-core
+```
+
+Do **not** use `[gpu]` on AMD: it pulls the PyPI build of PyTorch, which would replace your ROCm build and leave you
+on CPU.
 
 On AMD, upstream e-means runs only in native FP32 through plain PyTorch. For the fast Triton kernels and BF16/FP16 on
-RX 9000 (gfx120x) GPUs, run `pip install emeans-rocm` after installing ROCm PyTorch; there is no extra for it.
-`emeans-rocm` is optional and not a dependency. This package supports releases `>=0.2.5,<0.3`; the install line stays
-unpinned. A release outside that range is not used: GPU fits run on the stock faiss-cpu e-means engine, a warning
-(once per process) names the installed version and the range, and `stats["emeans_source"]` is `"faiss-cpu <version>"`.
+RX 9000 (gfx120x) GPUs, use the `[rocm]` extra (new in 0.2.0). It is `emeans-core[rocm]`, which installs emeans-rocm
+but not PyTorch. `emeans-rocm` is optional: without it, AMD fits run in native FP32. emeans-core sets the supported
+range of emeans-rocm releases, `>=0.2.5,<0.3`. A release outside that range is not used: GPU fits run on the stock
+faiss-cpu e-means engine, a warning (once per process) names the installed version and the range, and `stats["emeans_source"]` is `"faiss-cpu <version>"`.
 
 Importing the package never imports PyTorch. PyTorch is loaded only when a GPU backend is considered.
 
@@ -197,8 +202,8 @@ hatch run docs             # build the API docs
 ```
 
 GPU tests are marked `integration` and `gpu`, so `hatch run test:unit` and CI never run them. They are local only:
-`hatch run gpu:gpu-tests` (upstream e-means) or `hatch run gpu-fork:gpu-tests` (installs `emeans-rocm` 0.2.9 from
-PyPI). They skip when PyTorch sees no GPU. The `gpu` env installs an exact ROCm build of torch from AMD's index; the
+`hatch run gpu:gpu-tests` (upstream e-means) or `hatch run gpu-fork:gpu-tests` (installs `emeans-core[rocm]`
+with `emeans-rocm` locked to 0.2.9). They skip when PyTorch sees no GPU. The `gpu` env installs an exact ROCm build of torch from AMD's index; the
 comment above `[tool.hatch.envs.gpu]` in `integrations/emeans/pyproject.toml` records the accepted risk of that setup.
 
 ### Hayhooks smoke test
