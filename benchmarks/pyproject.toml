@@ -2,11 +2,15 @@
 # The emeans-haystack package is installed non-editable from ../integrations/emeans;
 # run `hatch env prune` after editing the package so the benchmark env picks the change up.
 
+# emeans-core and faiss-cpu are pinned exactly here, and the GPU envs inherit the pins: the CPU and GPU envs are built
+# days apart, and a release in between would otherwise give the two sides different engines.
 [tool.hatch.envs.bench-cpu]
 detached = true
 installer = "uv"
 dependencies = [
     "emeans-haystack @ {root:parent:uri}/integrations/emeans",
+    "emeans-core==0.2.0",
+    "faiss-cpu==1.16.1",
     "scikit-learn",
     "scipy",
     "pytest",
@@ -33,14 +37,15 @@ template = "bench-cpu"
 extra-dependencies = ["torch[device-{env:EMEANS_ROCM_GFX:gfx1200}]==2.14.0+rocm10.1.0"]
 env-vars = { UV_EXTRA_INDEX_URL = "https://stable.repo.amd.com/rocm/whl-next/", UV_INDEX_STRATEGY = "unsafe-best-match", OMP_NUM_THREADS = "{env:BENCH_THREADS:10}" }
 
-# Installs `emeans-rocm` 0.2.6 from PyPI on top of the ROCm torch of the `bench-gpu` env. A child env's
+# Installs `emeans-rocm` 0.2.9 from PyPI on top of the ROCm torch of the `bench-gpu` env. A child env's
 # `extra-dependencies` replace the template list, so the torch pin is repeated here. The accepted dependency-confusion
 # risk of `bench-gpu` (unsafe-best-match with the AMD extra index) also covers `emeans-rocm`: it is pinned exactly,
-# PyPI is the intended source, the AMD index returned 404 for `emeans-rocm` on 2026-11-23 and 2026-11-27, and the pin is revisited
-# by hand, never auto-bumped.
+# PyPI is the intended source, the AMD index returned 404 for `emeans-rocm` on 2026-11-23, 2026-11-27 and 2026-12-07 (PyPI lists 0.2.9 on
+# 2026-12-07), and the pin is revisited by hand, never auto-bumped. The precision study (results/precision.jsonl) was
+# made with emeans-rocm 0.2.6, so reproducing it needs that pin.
 [tool.hatch.envs.bench-gpu-fork]
 template = "bench-gpu"
-extra-dependencies = ["torch[device-{env:EMEANS_ROCM_GFX:gfx1200}]==2.14.0+rocm10.1.0", "emeans-rocm==0.2.6"]
+extra-dependencies = ["torch[device-{env:EMEANS_ROCM_GFX:gfx1200}]==2.14.0+rocm10.1.0", "emeans-rocm==0.2.9"]
 
 [tool.pytest.ini_options]
 addopts = "--strict-markers"

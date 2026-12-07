@@ -39,10 +39,17 @@ def _source(row: dict[str, Any]) -> str | None:
     return versions.get("emeans_source")
 
 
-def test_bench_gpu_fork_env_pins_emeans_rocm_0_2_6_exactly() -> None:
+def test_bench_gpu_fork_env_pins_emeans_rocm_0_2_9_exactly() -> None:
     config = tomllib.loads((BENCH / "pyproject.toml").read_text(encoding="utf-8"))
     deps = config["tool"]["hatch"]["envs"]["bench-gpu-fork"]["extra-dependencies"]
-    assert [d for d in deps if re.match(r"emeans-rocm\b", d)] == ["emeans-rocm==0.2.6"]
+    assert [d for d in deps if re.match(r"emeans-rocm\b", d)] == ["emeans-rocm==0.2.9"]
+
+
+def test_bench_cpu_env_pins_emeans_core_and_faiss_for_every_env() -> None:
+    config = tomllib.loads((BENCH / "pyproject.toml").read_text(encoding="utf-8"))
+    deps = config["tool"]["hatch"]["envs"]["bench-cpu"]["dependencies"]
+    assert "emeans-core==0.2.0" in deps
+    assert "faiss-cpu==1.16.1" in deps
 
 
 def test_archived_0_2_6_speed_holds_372_ok_triton_records_labelled_0_2_6() -> None:
