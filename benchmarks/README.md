@@ -62,7 +62,8 @@ The first run of each env builds it. After editing the package, refresh one env 
 (the next run rebuilds it); `hatch env prune` removes all of them, the GPU envs included, and is rarely what you
 want.
 
-`bench-gpu-fork` installs `emeans-rocm==0.2.9` from PyPI on top of the ROCm torch of `bench-gpu`, and its records
+`bench-gpu-fork` installs `emeans-core[rocm]`, with emeans-rocm locked by `emeans-rocm==0.2.9` (PyPI), on top of
+the ROCm torch of `bench-gpu`, and its records
 store `versions.emeans_source` as `"emeans-rocm 0.2.9"` (the stock envs store a `faiss-cpu` label; the older
 archives say `"emeans-rocm 0.2.6"`, `"e-means-rocm"` or `"faiss-cpu"`). The e-means records carry
 `versions.emeans_core` (0.2.0), and `defaults_ari.py` refuses records of any other version. Reproducing the

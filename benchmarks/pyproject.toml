@@ -37,7 +37,8 @@ template = "bench-cpu"
 extra-dependencies = ["torch[device-{env:EMEANS_ROCM_GFX:gfx1200}]==2.14.0+rocm10.1.0"]
 env-vars = { UV_EXTRA_INDEX_URL = "https://stable.repo.amd.com/rocm/whl-next/", UV_INDEX_STRATEGY = "unsafe-best-match", OMP_NUM_THREADS = "{env:BENCH_THREADS:10}" }
 
-# Installs `emeans-rocm` 0.2.9 from PyPI on top of the ROCm torch of the `bench-gpu` env. A child env's
+# Adds `emeans-core[rocm]`, which brings emeans-rocm, to the ROCm torch of the `bench-gpu` env. The
+# `emeans-rocm==0.2.9` entry only locks the version, so that all GPU figures come from one release. A child env's
 # `extra-dependencies` replace the template list, so the torch pin is repeated here. The accepted dependency-confusion
 # risk of `bench-gpu` (unsafe-best-match with the AMD extra index) also covers `emeans-rocm`: it is pinned exactly,
 # PyPI is the intended source, the AMD index returned 404 for `emeans-rocm` on 2026-11-23, 2026-11-27 and 2026-12-07 (PyPI lists 0.2.9 on
@@ -45,7 +46,7 @@ env-vars = { UV_EXTRA_INDEX_URL = "https://stable.repo.amd.com/rocm/whl-next/", 
 # made with emeans-rocm 0.2.6, so reproducing it needs that pin.
 [tool.hatch.envs.bench-gpu-fork]
 template = "bench-gpu"
-extra-dependencies = ["torch[device-{env:EMEANS_ROCM_GFX:gfx1200}]==2.14.0+rocm10.1.0", "emeans-rocm==0.2.9"]
+extra-dependencies = ["torch[device-{env:EMEANS_ROCM_GFX:gfx1200}]==2.14.0+rocm10.1.0", "emeans-core[rocm]", "emeans-rocm==0.2.9"]
 
 [tool.pytest.ini_options]
 addopts = "--strict-markers"
