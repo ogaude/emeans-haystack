@@ -652,3 +652,84 @@ def test_provenance_sentence_partial_precision_and_random_ignored() -> None:
     text = report._provenance_sentence(records, precision)
     assert "1 of the 2 real-data speed records" in text
     assert "1 of the 3 precision records" in text
+
+
+def test_header_keeps_gpu_fields_when_a_lloyd_record_comes_first() -> None:
+    gpu = {"label": "t", "gpu": "AMD test GPU"}
+    records = [
+        rec("faiss-lloyd", 0, 2.0, 1.0, versions={"faiss": "1.16.0", "sklearn": "1.9"}),
+        rec(
+            "gpu-a",
+            0,
+            1.0,
+            1.0,
+            host=gpu,
+            versions={"faiss": "1.16.1", "torch": "2.14", "hip": "7.1", "emeans_core": "0.2.0"},
+        ),
+    ]
+    text = render(records)
+    assert "- GPU: AMD test GPU" in text
+    assert "- torch: 2.14" in text
+    assert "- HIP: 7.1" in text
+    assert "- emeans-core: 0.2.0" in text
+    assert "- faiss: 1.16.0 (faiss-lloyd), 1.16.1 (e-means methods)" in text
+
+
+def test_header_names_methods_of_two_faiss_versions() -> None:
+    records = [
+        rec("faiss-lloyd", 0, 2.0, 1.0, versions={"faiss": "1.16.0"}),
+        rec("sklearn-lloyd", 0, 2.0, 1.0, versions={"faiss": "1.16.0"}),
+        rec("emeans-cpu", 0, 1.0, 1.0, versions={"faiss": "1.16.1"}),
+    ]
+    assert "- faiss: 1.16.0 (faiss-lloyd, sklearn-lloyd), 1.16.1 (e-means methods)" in render(records)
+
+
+def test_render_version_speed_replaces_the_triton_records_of_the_main_file() -> None:
+    old, new = _version_records(100.0)
+    kept_out = [rec(TRITON, s, 99.0, 100.0 + s, timing=t) for s in range(3) for t in ("cold", "warm")]
+    text = render(
+        kept_out, precision_records=[prec(0)], prev_speed=old, prev_precision=[prec(0)], version_ari=[_ari()],
+        version_speed=new,
+    )  # fmt: skip
+    assert "6 matching records" in text
+    assert "1.10 [1.10-1.10]" in text
+    assert "0.10 [0.10" not in text
+
+
+def test_main_leaves_the_version_section_out_without_all_four_flags(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    speed = tmp_path / "speed.jsonl"
+    speed.write_text(json.dumps(rec("emeans-cpu", 0, 1.0, 1.0)) + "\n", encoding="utf-8")
+    out = tmp_path / "out.md"
+    argv = ["report.py", "--results", str(speed), "--out", str(out), "--precision", str(tmp_path / "none.jsonl"),
+            "--prev-speed", str(speed), "--prev-precision", str(speed), "--version-ari", str(speed)]  # fmt: skip
+    monkeypatch.setattr("sys.argv", argv)
+    assert report.main() == 0
+    assert "--version-speed" in capsys.readouterr().err
+    assert "### emeans-rocm 0.2.5 vs 0.2.6" not in out.read_text(encoding="utf-8")
+
+
+def test_precision_section_names_the_engine_of_its_records() -> None:
+    text = "\n".join(report.render_precision([prec(0), prec(1)]))
+    assert "All 2 records ran on not recorded;" in text
+    labelled = [{**prec(s), "versions": {"emeans_source": "emeans-rocm 0.2.6"}} for s in range(2)]
+    one = "\n".join(report.render_precision(labelled))
+    assert "All 2 records ran on emeans-rocm 0.2.6; the study was not rerun" in one
+    mixed = [labelled[0], {**prec(1), "versions": {"emeans_source": "emeans-rocm 0.2.9"}}]
+    both = "\n".join(report.render_precision(mixed))
+    assert "emeans-rocm 0.2.6 (1 records), emeans-rocm 0.2.9 (1 records)" in both
+
+
+def test_cuts_table_counts_slow_emeans_seeds() -> None:
+    records = [
+        rec("emeans-cpu", 0, 10.0, 1.0, timing="cold"),
+        rec("emeans-cpu", 1, 10.5, 1.0, timing="cold"),
+        rec("emeans-cpu", 2, 12.0, 1.0, timing="cold"),
+        rec("faiss-lloyd", 0, 90.0, 1.0, timing="cold"),
+    ]
+    text = render(records)
+    assert "1 of 3 e-means cell-seeds ran more than 10 % slower per pass (cold)" in text
+    assert "up to 20 % slower" in text
+    even = render([rec("emeans-cpu", s, 10.0, 1.0, timing="cold") for s in range(3)])
+    assert "No e-means cell-seed ran more than 10 % slower" in even

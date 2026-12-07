@@ -8,7 +8,7 @@ import argparse
 import json
 import statistics
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -45,6 +45,7 @@ DRIFT_DIFF = 0.005
 PER_PASS_SAME = 0.05
 DEGENERATE_ROWS_PER_CENTROID = 2
 SAME_OBJECTIVE = 1e-4
+SLOW_SEED_FACTOR = 1.10  # a cold seed above 110 % of its cell's fastest seed counts as slow
 RATIO_AS_TIMES = 2
 _BIG = 1000
 
@@ -321,31 +322,63 @@ def _protocol(records: list[dict[str, Any]], precision_records: list[dict[str, A
 
 def _header(records: list[dict[str, Any]], title: str, smoke: bool) -> list[str]:
     ok = [r for r in records if r.get("status") == "ok"]
-    host: dict[str, Any] = {}
-    versions: dict[str, Any] = {}
-    for r in ok:
-        host = r.get("host") or host
-        versions = r.get("versions") or versions
-        if host and versions:
-            break
     out = [f"# {title}", ""]
     if smoke:
         out += ["> SMOKE RUN: not results. A tiny CPU grid that only checks the pipeline.", ""]
     out.append(f"Generated {datetime.now(UTC).isoformat(timespec='seconds')}.")
     fields = [
-        ("host", host.get("label")),
-        ("CPU", host.get("cpu")),
-        ("cores", host.get("cores")),
-        ("GPU", host.get("gpu")),
-        ("torch", versions.get("torch")),
-        ("HIP", versions.get("hip")),
-        ("faiss", versions.get("faiss")),
-        ("scikit-learn", versions.get("sklearn")),
+        ("host", "host", "label"),
+        ("CPU", "host", "cpu"),
+        ("cores", "host", "cores"),
+        ("GPU", "host", "gpu"),
+        ("torch", "versions", "torch"),
+        ("HIP", "versions", "hip"),
+        ("faiss", "versions", "faiss"),
+        ("emeans-core", "versions", "emeans_core"),
+        ("scikit-learn", "versions", "sklearn"),
     ]
-    out += [f"- {name}: {value}" for name, value in fields if value is not None]
+    for name, group, key in fields:
+        value = _field_values(ok, group, key)
+        if value is not None:
+            out.append(f"- {name}: {value}")
     out += _engine_lines(ok)
     out.append("")
     return out
+
+
+def _field_values(ok: list[dict[str, Any]], group: str, key: str) -> str | None:
+    """
+    Show the value of one header field over all ok records.
+
+    A field with one value is shown as that value. A field with several (a Lloyd baseline run before an engine
+    upgrade, for example) is shown as each value with the methods whose records carry it, in order of first
+    appearance. Methods of the e-means engine are named together as "e-means methods".
+    """
+    found: dict[Any, list[str]] = {}
+    for r in ok:
+        value = (r.get(group) or {}).get(key)
+        if value is None or value == "":
+            continue
+        label = "e-means methods" if _record_engine(r) == "e-means" else str(r.get("method") or "")
+        labels = found.setdefault(value, [])
+        if label and label not in labels:
+            labels.append(label)
+    if not found:
+        return None
+    if len(found) == 1:
+        return str(next(iter(found)))
+    parts = []
+    for value, labels in found.items():
+        names = sorted(label for label in labels if label != "e-means methods")
+        if "e-means methods" in labels:
+            names.append("e-means methods")
+        parts.append(f"{value} ({', '.join(names)})" if names else str(value))
+    return ", ".join(parts)
+
+
+def _record_engine(record: dict[str, Any]) -> str:
+    method = record.get("method")
+    return str(record.get("engine") or (METHODS[method].engine if method in METHODS else ""))
 
 
 def _engine_lines(ok: list[dict[str, Any]]) -> list[str]:
@@ -361,8 +394,7 @@ def _engine_lines(ok: list[dict[str, Any]]) -> list[str]:
         method = r.get("method")
         if not method:
             continue
-        engine = r.get("engine") or (METHODS[method].engine if method in METHODS else "")
-        if engine != "e-means":
+        if _record_engine(r) != "e-means":
             continue
         source = (r.get("versions") or {}).get("emeans_source")
         sources[method].add(str(source) if source else "not recorded")
@@ -619,6 +651,17 @@ def _spike_values(records: list[dict[str, Any]]) -> str:
     return "; ".join(parts)
 
 
+def _precision_engine_sentence(records: list[dict[str, Any]]) -> str:
+    """Name the engine version found in the precision records themselves."""
+    ok = [r for r in records if r.get("status") == "ok"]
+    counts = Counter(str((r.get("versions") or {}).get("emeans_source") or "not recorded") for r in ok)
+    tail = "the study was not rerun after the engine changes of the speed rerun."
+    if len(counts) == 1:
+        return f"All {len(ok)} records ran on {next(iter(counts))}; {tail}"
+    listed = ", ".join(f"{name} ({count} records)" for name, count in sorted(counts.items()))
+    return f"The {len(ok)} records ran on {listed}; {tail}"
+
+
 def render_precision(records: list[dict[str, Any]]) -> list[str]:
     """
     Render the Precision section.
@@ -642,6 +685,7 @@ def render_precision(records: list[dict[str, Any]]) -> list[str]:
         ),
         "",
     ]
+    out += [_precision_engine_sentence(records), ""]
     aggregated = aggregate_precision(records)
     body: list[list[str]] = []
     floor: list[list[str]] = []
@@ -1439,8 +1483,44 @@ def _render_cuts(
     ]
     return out + _table(
         ["cut or choice", "reason", "what it hides"],
-        [list(row) for row in [*computed, _kept_slow_row(records), *notes.STATIC_CUTS, *extra_cuts]],
+        [
+            list(row)
+            for row in [*computed, *_slow_seed_rows(records), _kept_slow_row(records), *notes.STATIC_CUTS, *extra_cuts]
+        ],
     )
+
+
+def _slow_seed_rows(records: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    """One row for e-means cell-seeds whose cold time per pass is over 10 % above the fastest seed of their cell."""
+    cells: dict[tuple, list[float]] = defaultdict(list)
+    for r in records:
+        if r.get("status") != "ok" or r.get("timing") != "cold" or _record_engine(r) != "e-means":
+            continue
+        if not r.get("passes_used") or not r.get("seconds"):
+            continue
+        cell = (r["method"], r["data"], r["n"], r["k"], r.get("mode"), r["kind"], r.get("passes_requested"))
+        cells[cell].append(r["seconds"] / r["passes_used"])
+    total = sum(len(v) for v in cells.values())
+    if not total:
+        return []
+    excess = [t / min(v) - 1 for v in cells.values() for t in v if t > min(v) * SLOW_SEED_FACTOR]
+    if not excess:
+        found = (
+            "No e-means cell-seed ran more than 10 % slower per pass than the fastest seed of its cell "
+            f"({total} checked)"
+        )
+    else:
+        found = (
+            f"{len(excess)} of {total} e-means cell-seeds ran more than 10 % slower per pass (cold) than the fastest "
+            f"seed of their cell, up to {max(excess) * 100:.0f} % slower; all were kept, not rerun"
+        )
+    return [
+        (
+            found,
+            "seed-to-seed timing differences come from machine state; a rerun costs hours and would not remove them",
+            "per-pass timings of single seeds vary; objectives and pass counts are not affected",
+        )
+    ]
 
 
 def _kept_slow_row(records: list[dict[str, Any]]) -> tuple[str, str, str]:
@@ -1884,6 +1964,7 @@ def render(
     prev_speed: list[dict[str, Any]] | None = None,
     prev_precision: list[dict[str, Any]] | None = None,
     version_ari: list[dict[str, Any]] | None = None,
+    version_speed: list[dict[str, Any]] | None = None,
 ) -> str:
     """
     Render RESULTS.md.
@@ -1899,6 +1980,8 @@ def render(
         vs 0.2.6 comparison and its cut.
     :param prev_precision: Precision records of emeans-rocm 0.2.5.
     :param version_ari: Records written by `compare_versions.py`.
+    :param version_speed: Speed records of emeans-rocm 0.2.6; when given, they are the new side of the version and
+        fork comparisons instead of the Triton records of `records`.
     :returns: Markdown text.
     """
     rows = aggregate(records)
@@ -1918,11 +2001,17 @@ def render(
     lines += _render_where(summary, speedups, compares, rows)
     lines += _render_gpu_engines(rows)
     if fork_speed is not None and fork_precision is not None:
-        lines += fork_comparison(records, fork_speed, precision_records or [], fork_precision)
+        lines += fork_comparison(
+            version_speed if version_speed is not None else records, fork_speed, precision_records or [], fork_precision
+        )
     compare_versions = prev_speed is not None and prev_precision is not None and version_ari is not None
     if compare_versions:
         lines += version_comparison(
-            records, prev_speed or [], precision_records or [], prev_precision or [], version_ari or []
+            version_speed if version_speed is not None else records,
+            prev_speed or [],
+            precision_records or [],
+            prev_precision or [],
+            version_ari or [],
         )
     lines += ["## Pass sweep", ""]
     lines += _sweep_tables(rows) or ["No sweep records.", ""]
@@ -2008,6 +2097,12 @@ def main() -> int:
         help="emeans-rocm 0.2.5 precision records (precision-emeans-rocm-0.2.5.jsonl)",
     )
     parser.add_argument(
+        "--version-speed",
+        type=Path,
+        default=None,
+        help="emeans-rocm 0.2.6 speed records (speed-emeans-rocm-0.2.6.jsonl), the new side of the version comparison",
+    )
+    parser.add_argument(
         "--version-ari", type=Path, default=None, help="records written by compare_versions.py (ARI and gate)"
     )
     args = parser.parse_args()
@@ -2038,18 +2133,21 @@ def main() -> int:
         return 1 if problems or contradictions else 0
     version_flags = {"--prev-speed": args.prev_speed, "--prev-precision": args.prev_precision}
     version_flags["--version-ari"] = args.version_ari
+    version_flags["--version-speed"] = args.version_speed
     given = [flag for flag, value in version_flags.items() if value]
     if given and len(given) < len(version_flags):
         missing = ", ".join(flag for flag in version_flags if flag not in given)
         sys.stderr.write(
             f"warning: {', '.join(given)} given without {missing}; the 0.2.5 vs 0.2.6 comparison is left out\n"
         )
+    complete = len(given) == len(version_flags)
     out.parent.mkdir(parents=True, exist_ok=True)
     fork_speed = load_records(args.fork_speed) if args.fork_speed else None
     fork_precision = load_records(args.fork_precision) if args.fork_precision else None
-    prev_speed = load_records(args.prev_speed) if args.prev_speed else None
-    prev_precision = load_records(args.prev_precision) if args.prev_precision else None
-    version_ari = load_version_ari(args.version_ari) if args.version_ari else None
+    prev_speed = load_records(args.prev_speed) if args.prev_speed and complete else None
+    prev_precision = load_records(args.prev_precision) if args.prev_precision and complete else None
+    version_ari = load_version_ari(args.version_ari) if args.version_ari and complete else None
+    version_speed = load_records(args.version_speed) if args.version_speed and complete else None
     text = render(
         records,
         smoke=args.smoke,
@@ -2059,6 +2157,7 @@ def main() -> int:
         prev_speed=prev_speed,
         prev_precision=prev_precision,
         version_ari=version_ari,
+        version_speed=version_speed,
     )
     out.write_text(text, encoding="utf-8")
     sys.stderr.write(f"wrote {out}\n")
