@@ -21,6 +21,7 @@ from defaults_report import (
     load_ari,
     threshold_rows,
 )
+from report import render
 from report_util import ari_records, source_digest
 from run_grid import Cell, defaults_grid
 
@@ -248,6 +249,17 @@ def test_cuts_are_computed_from_records() -> None:
     cuts = defaults_cuts(four_settings() + four_settings(GPU))
     assert len(cuts) == 5
     assert "1000 x 32" in cuts[1][0]
+
+
+def test_render_with_defaults_has_section_before_the_pass_sweep() -> None:
+    main = [rec(CPU, None, 0, 7.0, 3.0, kind="main", n=100_000, k=1024, mode="euclidean", backend="b",
+                precision="fp32", passes_requested=None, device="cpu", host={"label": "t"}, versions={})]  # fmt: skip
+    text = render(main, defaults=four_settings(), defaults_ari=[])
+    assert text.index(defaults_report.HEADING) < text.index("## Pass sweep")
+    assert text.index("## Main results") < text.index(defaults_report.HEADING)
+    assert "No Lloyd baselines at the small sizes" in text
+    plain = render(main)
+    assert defaults_report.HEADING not in plain
 
 
 def test_defaults_report_does_not_import_report() -> None:

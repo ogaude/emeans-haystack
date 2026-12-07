@@ -17,6 +17,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import defaults_report
 import report_notes as notes
 from data import COHERE_SUBSET_ROWS_SHA256, COHERE_SUBSET_SEED, PROVENANCE_KEYS
 from methods import METHODS
@@ -220,7 +221,27 @@ def _provenance_sentence(records: list[dict[str, Any]], precision_records: list[
     return text
 
 
-def _protocol(records: list[dict[str, Any]], precision_records: list[dict[str, Any]] | None) -> list[str]:
+def _protocol(
+    records: list[dict[str, Any]],
+    precision_records: list[dict[str, Any]] | None,
+    defaults: Sequence[dict[str, Any]] = (),
+) -> list[str]:
+    imports = (
+        " Imports are inside the timer at the existing sizes, like the Lloyd baselines, and outside it at the "
+        "small sizes of the defaults section."
+        if defaults
+        else ""
+    )
+    small = (
+        [
+            (
+                "- The small sizes of the defaults section seed themselves (no shared start), run 10 seeds per cell "
+                "and have no Lloyd baseline."
+            )
+        ]
+        if defaults
+        else []
+    )
     return [
         "## Protocol",
         "",
@@ -259,8 +280,9 @@ def _protocol(records: list[dict[str, Any]], precision_records: list[dict[str, A
         (
             "- Cold: the first run in a fresh process, including the backend probe and Triton JIT with the "
             "persistent Triton cache (recorded per row). Warm: a repeat in the same process. Host-to-device "
-            "transfer is timed separately and subtracted; GPU end-to-end below adds it back."
+            "transfer is timed separately and subtracted; GPU end-to-end below adds it back." + imports
         ),
+        *small,
         (
             "- Time cap: a cell whose probe estimate exceeds the cap is listed as `not run: est. X h`, never dropped; "
             "a worker past its hard timeout is listed as `timed out after X h`."
@@ -1915,6 +1937,8 @@ def render(
     prev_precision: list[dict[str, Any]] | None = None,
     version_ari: list[dict[str, Any]] | None = None,
     version_speed: list[dict[str, Any]] | None = None,
+    defaults: list[dict[str, Any]] | None = None,
+    defaults_ari: list[dict[str, Any]] | None = None,
 ) -> str:
     """
     Render RESULTS.md.
@@ -1932,6 +1956,8 @@ def render(
     :param version_ari: Records written by `compare_versions.py`.
     :param version_speed: Speed records of emeans-rocm 0.2.6; when given, they are the new side of the version and
         fork comparisons instead of the Triton records of `records`.
+    :param defaults: Records of the defaults grid; with them the page has the defaults section and its cuts.
+    :param defaults_ari: Lines of `defaults-ari.jsonl`; without them the ARI columns of that section show "-".
     :returns: Markdown text.
     """
     rows = aggregate(records)
@@ -1942,7 +1968,7 @@ def render(
     host = next(((r.get("host") or {}).get("gpu") for r in records if (r.get("host") or {}).get("gpu")), None)
     lines = _header(records, title, smoke)
     lines += _render_headline(reaches, compares, speedups, host or "GPU", rows)
-    lines += _protocol(records, precision_records)
+    lines += _protocol(records, precision_records, defaults or ())
     lines += _render_passes(reaches, compares)
     lines += _render_main_comparison(compares)
     lines += _render_claims(reaches, compares, speedups)
@@ -1950,6 +1976,8 @@ def render(
     lines += table
     lines += _render_where(summary, speedups, compares, rows)
     lines += _render_gpu_engines(rows)
+    if defaults:
+        lines += defaults_report.defaults_section(defaults, records, defaults_ari or [])
     if fork_speed is not None and fork_precision is not None:
         lines += fork_comparison(
             version_speed if version_speed is not None else records, fork_speed, precision_records or [], fork_precision
@@ -1965,7 +1993,9 @@ def render(
         )
     lines += ["## Pass sweep", ""]
     lines += _sweep_tables(rows) or ["No sweep records.", ""]
-    lines += _render_cuts(records, rows, reaches, extra_cuts=(notes.VERSION_ARI_CUT,) if compare_versions else ())
+    extra_cuts = defaults_report.defaults_cuts(defaults or [], records)
+    extra_cuts += (notes.VERSION_ARI_CUT,) if compare_versions else ()
+    lines += _render_cuts(records, rows, reaches, extra_cuts=extra_cuts)
     lines += ["## Not run", ""]
     lines += _not_run(records)
     if precision_records is not None:
@@ -2055,6 +2085,8 @@ def main() -> int:
     parser.add_argument(
         "--version-ari", type=Path, default=None, help="records written by compare_versions.py (ARI and gate)"
     )
+    parser.add_argument("--defaults", type=Path, default=None, help="records of run_grid.py --defaults")
+    parser.add_argument("--defaults-ari", type=Path, default=None, help="lines written by defaults_ari.py")
     args = parser.parse_args()
     smoke_dir = BENCH_DIR / "scratch" / "smoke"
     results = args.results or (smoke_dir / "speed.jsonl" if args.smoke else BENCH_DIR / "results" / "speed.jsonl")
@@ -2063,6 +2095,10 @@ def main() -> int:
         sys.stderr.write(f"no records at {results}\n")
         return 2
     records = load_records(results)
+    defaults_path = args.defaults or (smoke_dir if args.smoke else BENCH_DIR / "results") / "defaults.jsonl"
+    ari_path = args.defaults_ari or (smoke_dir if args.smoke else BENCH_DIR / "results") / "defaults-ari.jsonl"
+    defaults = load_records(defaults_path) if defaults_path.is_file() else []
+    defaults_ari = defaults_report.load_ari(ari_path)
     precision_path = args.precision or (
         smoke_dir / "precision.jsonl" if args.smoke else BENCH_DIR / "results" / "precision.jsonl"
     )
@@ -2073,6 +2109,10 @@ def main() -> int:
         problems = check(records, full_grid(methods, datasets))
         precision_datasets = sorted({r["data"] for r in precision_records if "data" in r}) or datasets
         problems += check_precision(precision_records, precision_grid(precision_datasets))
+        emeans_methods = [m for m in methods if METHODS[m].engine == "e-means"]
+        defaults_datasets = sorted({r["data"] for r in defaults}) or datasets
+        problems += defaults_report.check_defaults(defaults, emeans_methods, defaults_datasets)
+        problems += defaults_report.check_ari(defaults_ari, defaults, records)
         contradictions = spike_contradictions(precision_records)
         for problem in problems:
             sys.stdout.write(problem + "\n")
@@ -2108,6 +2148,8 @@ def main() -> int:
         prev_precision=prev_precision,
         version_ari=version_ari,
         version_speed=version_speed,
+        defaults=defaults,
+        defaults_ari=defaults_ari,
     )
     out.write_text(text, encoding="utf-8")
     sys.stderr.write(f"wrote {out}\n")

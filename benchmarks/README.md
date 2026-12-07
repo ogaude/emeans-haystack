@@ -7,9 +7,9 @@ through `hatch run`, from this `benchmarks/` folder. Nothing here is published o
 
 | Method | What it is | Env |
 |---|---|---|
-| `emeans-gpu-triton-fp32`, `emeans-gpu-triton-bf16` | e-means on GPU through emeans-rocm 0.2.6 (PyPI) (Triton kernels, FP32 and BF16) | `bench-gpu-fork` |
+| `emeans-gpu-triton-fp32`, `emeans-gpu-triton-bf16` | e-means on GPU through emeans-rocm 0.2.9 (PyPI) (Triton kernels, FP32 and BF16); the precision study ran on 0.2.6 | `bench-gpu-fork` |
 | `emeans-gpu-native-fp32` | e-means on GPU through stock upstream e-means (native FP32 rung) | `bench-gpu` |
-| `emeans-cpu` | e-means on CPU (`NumpyEmeans`) | `bench-cpu` |
+| `emeans-cpu` | e-means on CPU through emeans-core 0.2.0 | `bench-cpu` |
 | `faiss-lloyd` | `faiss.Kmeans`, Lloyd's k-means baseline | `bench-cpu` |
 | `sklearn-lloyd` | scikit-learn `KMeans(algorithm="lloyd")`, Lloyd's k-means baseline | `bench-cpu` |
 
@@ -19,8 +19,9 @@ e-means is not k-means. Lloyd's k-means appears only as the baseline.
 
 The same protocol is printed at the top of `RESULTS.md`.
 
-- Every method in a cell starts from the same seeded sample of k data rows (for e-means this goes through a
-  private `init_centroids` keyword of the package's `fit_model`).
+- In the main grid every method in a cell starts from the same seeded sample of k data rows (for e-means this goes
+  through emeans-core's private `_init_centroids` argument). In the defaults grid (below) no start is passed: each
+  setting seeds itself.
 - Passes are stated per method: e-means 5 passes, `faiss.Kmeans` `niter=25`, scikit-learn `max_iter=300`,
   `tol=1e-4`, `n_init=1`. `faiss.Kmeans` can stop early, so the pass check accepts `0 < used <= niter` and the
   record keeps the passes actually used. A pass sweep (1, 2, 5, 10, 25) runs on three cells.
@@ -28,7 +29,10 @@ The same protocol is printed at the top of `RESULTS.md`.
 - The final objective is computed by one shared exact scorer (CPU, FP32 distances, float64 accumulation) for
   every method.
 - Cold time is the first run in a fresh process. Warm time is a repeat in the same process (skipped for CPU
-  cells estimated over 5 minutes). Host-to-GPU transfer is timed separately.
+  cells estimated over 5 minutes). Host-to-GPU transfer is timed separately. Imports are inside the timer in the
+  main grid (like the Lloyd baselines) and outside it in the defaults grid. `seconds` excludes the host-to-GPU
+  copy (`transfer_s`) and the final labelling (`assign_seconds`); `train_seconds` excludes the k-means++ seeding,
+  so it is shown only as training time without seeding.
 - At least 3 seeds (0, 1, 2).
 - Grid: k = 1024, 4096, 16384, 65536 at n = 100k and 1M, on random Euclidean data and on real spherical data.
 - Real data is the Cohere Wikipedia embeddings. The file is not unit-norm, so the loader normalises each row.
@@ -50,15 +54,19 @@ Three hatch envs, all local. The two GPU envs are AMD ROCm only and are never bu
 
 | Env | Use |
 |---|---|
-| `bench-cpu` | CPU methods, data fetch, report, lint, types |
+| `bench-cpu` | CPU methods, data fetch, report, ARI script, lint, types (pins `emeans-core==0.2.0`, `faiss-cpu==1.16.1`) |
 | `bench-gpu` | stock upstream e-means on GPU (`torch` ROCm build pinned in `pyproject.toml`, installed from the AMD index) |
-| `bench-gpu-fork` | emeans-rocm 0.2.6 (PyPI) on GPU, and the precision study |
+| `bench-gpu-fork` | `emeans-rocm==0.2.9` (PyPI) on GPU for speed; the precision study (`results/precision.jsonl`) was made with 0.2.6 |
 
-The first run of each env builds it. After editing the package, run `hatch env prune` so the envs pick it up.
+The first run of each env builds it. After editing the package, refresh one env with `hatch env remove <env>`
+(the next run rebuilds it); `hatch env prune` removes all of them, the GPU envs included, and is rarely what you
+want.
 
-`bench-gpu-fork` installs `emeans-rocm==0.2.6` from PyPI on top of the ROCm torch of `bench-gpu`, and its records
-store `versions.emeans_source` as `"emeans-rocm 0.2.6"` (the stock envs store `"faiss-cpu 1.16.0"`; records from
-before this change say `"e-means-rocm"` / `"faiss-cpu"`).
+`bench-gpu-fork` installs `emeans-rocm==0.2.9` from PyPI on top of the ROCm torch of `bench-gpu`, and its records
+store `versions.emeans_source` as `"emeans-rocm 0.2.9"` (the stock envs store a `faiss-cpu` label; the older
+archives say `"emeans-rocm 0.2.6"`, `"e-means-rocm"` or `"faiss-cpu"`). The e-means records carry
+`versions.emeans_core` (0.2.0), and `defaults_ari.py` refuses records of any other version. Reproducing the
+precision study needs `emeans-rocm==0.2.6`.
 
 ```bash
 cd benchmarks
@@ -98,7 +106,9 @@ Run the tests too: `hatch run bench-cpu:test`, `hatch run bench-gpu:test`, `hatc
 ## Full run
 
 Run one env at a time, never concurrently: CPU and GPU runs would disturb each other's timings and can
-exhaust host RAM. Every run appends to `results/speed.jsonl`. Order:
+exhaust host RAM. Every run appends to `results/speed.jsonl`. The 744 e-means records of the earlier engines were moved to
+`results/speed-emeans-rocm-0.2.6.jsonl` (Triton) and `results/speed-pre-emeans-core.jsonl` (CPU and native GPU);
+`results/speed.jsonl` holds the Lloyd records and what the reruns add. Order:
 
 ```bash
 hatch run bench-gpu-fork:run run_grid.py --methods emeans-gpu-triton-fp32 emeans-gpu-triton-bf16
@@ -126,6 +136,8 @@ its lines from `results/speed.jsonl` to run it again.
 Always pass `--methods`: without it each env runs every method it can, so the GPU envs would also run the CPU
 methods, and those rows would come from the wrong env.
 
+The defaults grid (below) is run the same way, one env at a time, with `--defaults`.
+
 The runs are resumable. Interrupt one (Ctrl-C) and run the same command again; finished cells are skipped.
 Each cell runs in its own fresh process with a hard timeout.
 
@@ -134,6 +146,12 @@ Options:
 - `--cap-min 60` per-seed time cap in minutes (default 60); `--no-cap` measures the expensive Lloyd cells in full.
 - `--timeout-min M` hard limit per worker process.
 - `--methods ...`, `--data random cohere`, `--seeds 0 1 2`, `--kind main|sweep|all`, `--results PATH`.
+- `--defaults` runs the defaults grid instead (below); `--sizes 1000x32 10000x100` and `--settings haystack core`
+  narrow it; `--seeds` defaults to 0 to 9 there.
+- `--window HH:MM-HH:MM` starts a new cell only inside that local-time window; when it closes the run stops after
+  the cell in progress and exits with 4. Run the same command again the next day.
+- `--status` runs nothing: it lists the expected, finished and missing cells and the failed ones, and exits 1 when
+  something is missing or a file has a torn line.
 
 Cells in the full grid: `bench-gpu-fork` 186 (96 main, 90 sweep), `bench-gpu` 93 (48 main, 45 sweep),
 `bench-cpu` 240 (120 main, 120 sweep). scikit-learn runs at 100k only: faiss is the Lloyd baseline at every
@@ -156,6 +174,47 @@ Estimates from one probe on a 10-core CPU and an RX 9060 XT (they will vary; the
 The whole speed grid is on the order of 30 to 40 hours of serial CPU time; GPU envs take minutes to about an
 hour each.
 
+## Defaults grid
+
+Haystack's defaults against emeans-core's. `run_grid.py --defaults` runs the four e-means methods at four small
+sizes (1000 x 32, 10000 x 100, 10000 x 1000, 100000 x 100) on random and Cohere data, 10 seeds, with four settings
+(`--settings`, from `methods.SETTINGS`), and writes `results/defaults.jsonl`:
+
+| Setting | Passes | Seeding |
+|---|---|---|
+| `haystack` | 5 | sample rows |
+| `p20-sample` | 20 | sample rows |
+| `p5-kpp` | 5 | k-means++ |
+| `core` | emeans-core's own (`nepochs=None`, `init="auto"`): 20 passes and k-means++ when n x k is at most 1e7, else 5 and sample | |
+
+No shared start is passed, so each setting seeds itself; the record keeps `setting`, `init_used`, `passes_used`,
+`train_seconds` and `assign_seconds`. The scorer saves each fit's labels as `scratch/labels/<cell key>.npy` (for the
+main grid too), which `defaults_ari.py` reads. The Lloyd baselines are not run at these sizes.
+
+```bash
+BENCH_THREADS=8 systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0 \
+  nice -n 19 hatch run bench-cpu:run run_grid.py --defaults --methods emeans-cpu
+hatch run bench-gpu-fork:run run_grid.py --defaults --methods emeans-gpu-triton-fp32 emeans-gpu-triton-bf16
+hatch run bench-gpu:run run_grid.py --defaults --methods emeans-gpu-native-fp32
+hatch run bench-cpu:run run_grid.py --defaults --status        # what is missing
+```
+
+The existing main grid is rerun on emeans-core 0.2.0 and emeans-rocm 0.2.9 with the commands of "Full run".
+
+### ARI between settings
+
+```bash
+hatch run bench-cpu:run defaults_ari.py
+```
+
+`defaults_ari.py` reads `results/defaults.jsonl`, `results/speed.jsonl` and `scratch/labels/` (`--defaults`,
+`--speed`, `--labels` change them) and writes `results/defaults-ari.jsonl` (`--out`): one line per comparison
+(`setting`, `device`, `default-sets` and `seeds`), each with the median, minimum and maximum ARI and a `sources`
+digest of the records it used. In `seeds` lines the `seeds` field holds `[a, b]` pairs; in the other lines it holds
+the seed list. It exits 2 for a record of another emeans-core or emeans-rocm version, a missing or unreadable label
+file, or no record. A method that lacks a record in any cell of its grid is left out and listed; with
+`--require-all` the file is still written and the script then exits 2.
+
 ## Precision study
 
 FP16 and BF16 against an FP32 reference, plus an FP32 rerun and an FP32 other-seed baseline, at k = 1024 and
@@ -172,12 +231,21 @@ Records go to `results/precision.jsonl`.
 
 ```bash
 hatch run bench-cpu:run report.py --check
-hatch run bench-cpu:run report.py
+hatch run bench-cpu:run report.py \
+  --prev-speed results/speed-emeans-rocm-0.2.5.jsonl \
+  --prev-precision results/precision-emeans-rocm-0.2.5.jsonl \
+  --version-ari results/version-ari-emeans-rocm-0.2.5-0.2.6.jsonl \
+  --version-speed results/speed-emeans-rocm-0.2.6.jsonl
 ```
 
-`--check` lists problems (missing cells, fewer than 3 seeds, failed or timed-out cells, results that
-contradict the earlier precision spike). `report.py` writes `RESULTS.md` from `results/speed.jsonl` and
-`results/precision.jsonl`.
+`--check` lists problems: missing cells, fewer than 3 seeds, failed or timed-out cells, results that contradict the
+earlier precision spike, missing defaults records or defaults cells with fewer than 10 seeds, and a
+`defaults-ari.jsonl` that is absent, has no `sources` or was computed from other records than the current ones
+(the digest is compared, never file dates). It exits 1 when it lists anything. `report.py` writes `RESULTS.md` from
+`results/speed.jsonl`, `results/precision.jsonl` and, when they exist, `results/defaults.jsonl` and
+`results/defaults-ari.jsonl` (`--defaults` and `--defaults-ari` give other paths), which adds the section
+"Defaults: Haystack vs emeans-core". With the four version flags the page also carries the version comparison; give
+all four or none. `--smoke` reads and writes under `scratch/smoke/`.
 
 Local only: `report.py` can add a comparison of the Triton records with those of the earlier fork build, which were
 replaced by the `emeans-rocm` 0.2.5 rerun (itself replaced by the 0.2.6 rerun) and are not committed. The published `RESULTS.md` leaves it out, because
@@ -215,6 +283,6 @@ hatch run bench-cpu:run report.py \
 
 ## What is committed
 
-Committed: the scripts, tests, `RESULTS.md` and `results/*.jsonl` (records carry no hostname or username; the
+Committed: the scripts, tests, `RESULTS.md` and `results/*.jsonl` (the ARI file and both archives included) (records carry no hostname or username; the
 host label comes from `BENCH_HOST_LABEL`). Not committed: `cache/` (the 3 GB data file) and `scratch/`
 (smoke output, temporary centroids).
