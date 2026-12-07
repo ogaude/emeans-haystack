@@ -22,9 +22,50 @@ class TrainResult:
     info: dict[str, Any]
 
 
+# emeans-core limit for 20 passes and k-means++ seeding (`n * k <= 1e7`); a copy, so a change in core fails loudly.
+SMALL_WORK = 1e7
+
+
+@dataclass(frozen=True)
+class Setting:
+    """One mix of passes and seeding that the fit seeds itself with (no shared start is passed)."""
+
+    name: str
+    nepochs: float | None
+    init: str
+
+    def expected(self, n: int, k: int) -> tuple[float, str]:
+        """
+        Return the passes and seeding a fit of this setting must report.
+
+        :param n: Rows.
+        :param k: Clusters.
+        :returns: The expected epochs and init label.
+        """
+        small = float(n) * float(k) <= SMALL_WORK
+        epochs = self.nepochs if self.nepochs is not None else (20.0 if small else 5.0)
+        init = self.init if self.init != "auto" else ("k-means++" if small else "sample")
+        return epochs, init
+
+
+SETTINGS: dict[str, Setting] = {
+    s.name: s
+    for s in (
+        Setting("haystack", 5.0, "sample"),
+        Setting("p20-sample", 20.0, "sample"),
+        Setting("p5-kpp", 5.0, "k-means++"),
+        Setting("core", None, "auto"),
+    )
+}
+
+
+def _noop() -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class MethodSpec:
-    """A training method: its engine, device, default pass count and trainer."""
+    """A training method: its engine, device, default pass count, trainer and an import hook."""
 
     name: str
     engine: str
@@ -32,6 +73,7 @@ class MethodSpec:
     default_passes: float
     train: Callable[..., TrainResult]
     available: Callable[[], str | None]
+    prepare: Callable[[], None] = _noop
 
 
 _INFO_KEYS = (
@@ -49,8 +91,35 @@ _INFO_KEYS = (
 _GPU_INFO_KEYS = (*_INFO_KEYS, "device_name", "assignment_backend")
 
 
+def _fit_options(setting: Setting | None, init: np.ndarray | None, passes: float | None) -> dict[str, Any]:
+    """Return the `fit` arguments for passes and seeding: a self-seeded setting, or the shared start."""
+    if setting is not None:
+        return {"nepochs": setting.nepochs, "init": setting.init, "_init_centroids": None}
+    return {"nepochs": passes or 5.0, "init": "sample", "_init_centroids": init}
+
+
+def _check_setting(setting: Setting | None, info: dict[str, Any], epochs: float, n: int, k: int) -> None:
+    """Raise when a fit reports other passes or seeding than the setting asked for."""
+    if setting is None:
+        return
+    want_epochs, want_init = setting.expected(n, k)
+    if info.get("init") != want_init or float(epochs) != want_epochs:
+        msg = (
+            f"setting {setting.name} expected {want_epochs:g} passes with init {want_init}, "
+            f"got {float(epochs):g} passes with init {info.get('init')}"
+        )
+        raise RuntimeError(msg)
+
+
 def _train_emeans_cpu(
-    x: np.ndarray, init: np.ndarray, *, k: int, spherical: bool, seed: int, passes: float | None
+    x: np.ndarray,
+    init: np.ndarray | None,
+    *,
+    k: int,
+    spherical: bool,
+    seed: int,
+    passes: float | None,
+    setting: Setting | None = None,
 ) -> TrainResult:
     from emeans_core import fit  # noqa: PLC0415
     from haystack_integrations.components.preprocessors.emeans._engine import fit_report  # noqa: PLC0415
@@ -62,15 +131,15 @@ def _train_emeans_cpu(
         seed=seed,
         device="cpu",
         precision="fp32",
-        nepochs=passes or 5.0,
         deterministic=False,
         gpu_threshold=1e10,
-        init="sample",
         max_points_per_centroid=None,
-        _init_centroids=init,
+        **_fit_options(setting, init, passes),
     )
     report = fit_report(out)
+    _check_setting(setting, out.info, report["nepochs"], len(x), k)
     info = {key: report[key] for key in _INFO_KEYS if key in report}
+    info["init"] = out.info["init"]
     # Core's labelling pass and host-to-GPU copy durations; the worker subtracts them from the wall time.
     info["assign_ns"] = out.info["assign_ns"]
     info["transfer_ns"] = out.info["transfer_ns"]
@@ -133,7 +202,14 @@ def _emeans_gpu(expected_backend: str, precision: str) -> Callable[..., TrainRes
     """Build a GPU e-means trainer that fails when the backend or precision actually used differs from the label."""
 
     def train(
-        x: np.ndarray, init: np.ndarray, *, k: int, spherical: bool, seed: int, passes: float | None
+        x: np.ndarray,
+        init: np.ndarray | None,
+        *,
+        k: int,
+        spherical: bool,
+        seed: int,
+        passes: float | None,
+        setting: Setting | None = None,
     ) -> TrainResult:
         from emeans_core import fit, select_backend  # noqa: PLC0415
         from haystack_integrations.components.preprocessors.emeans._engine import fit_report  # noqa: PLC0415
@@ -147,15 +223,14 @@ def _emeans_gpu(expected_backend: str, precision: str) -> Callable[..., TrainRes
             seed=seed,
             device="gpu",
             precision=precision,
-            nepochs=passes or 5.0,
             deterministic=False,
             gpu_threshold=0,
-            init="sample",
             max_points_per_centroid=None,
             backend=backend,
-            _init_centroids=init,
+            **_fit_options(setting, init, passes),
         )
         report = fit_report(out)
+        _check_setting(setting, out.info, report["nepochs"], len(x), k)
         used_backend = report["backend"]
         used_precision = report["precision_used"]
         if used_backend != expected_backend or used_precision != precision:
@@ -165,6 +240,7 @@ def _emeans_gpu(expected_backend: str, precision: str) -> Callable[..., TrainRes
             )
             raise RuntimeError(msg)
         info = {key: report[key] for key in _GPU_INFO_KEYS if key in report}
+        info["init"] = out.info["init"]
         info["assign_ns"] = out.info["assign_ns"]
         info["transfer_ns"] = out.info["transfer_ns"]
         return TrainResult(out.centroids, report["nepochs"], info)
@@ -200,16 +276,51 @@ def _always() -> str | None:
     return None
 
 
+def _prepare_cpu() -> None:
+    """Import everything the CPU e-means fit needs, so a setting's timed region holds the fit only."""
+    for name in (
+        "emeans_core",
+        "haystack_integrations.components.preprocessors.emeans._engine",
+        "faiss",
+        "faiss.contrib.e_means",
+    ):
+        importlib.import_module(name)
+
+
+def _prepare_gpu() -> None:
+    """Import core and the package engine; backend selection, probe and JIT stay in the timed region."""
+    for name in ("emeans_core", "haystack_integrations.components.preprocessors.emeans._engine"):
+        importlib.import_module(name)
+
+
 METHODS: dict[str, MethodSpec] = {
-    "emeans-cpu": MethodSpec("emeans-cpu", "e-means", "cpu", 5.0, _train_emeans_cpu, _always),
+    "emeans-cpu": MethodSpec("emeans-cpu", "e-means", "cpu", 5.0, _train_emeans_cpu, _always, _prepare_cpu),
     "emeans-gpu-native-fp32": MethodSpec(
-        "emeans-gpu-native-fp32", "e-means", "gpu", 5.0, _emeans_gpu("gpu-pytorch", "fp32"), _native_available
+        "emeans-gpu-native-fp32",
+        "e-means",
+        "gpu",
+        5.0,
+        _emeans_gpu("gpu-pytorch", "fp32"),
+        _native_available,
+        _prepare_gpu,
     ),
     "emeans-gpu-triton-fp32": MethodSpec(
-        "emeans-gpu-triton-fp32", "e-means", "gpu", 5.0, _emeans_gpu("gpu-triton", "fp32"), _triton_available
+        "emeans-gpu-triton-fp32",
+        "e-means",
+        "gpu",
+        5.0,
+        _emeans_gpu("gpu-triton", "fp32"),
+        _triton_available,
+        _prepare_gpu,
     ),
     "emeans-gpu-triton-bf16": MethodSpec(
-        "emeans-gpu-triton-bf16", "e-means", "gpu", 5.0, _emeans_gpu("gpu-triton", "bf16"), _triton_available
+        "emeans-gpu-triton-bf16",
+        "e-means",
+        "gpu",
+        5.0,
+        _emeans_gpu("gpu-triton", "bf16"),
+        _triton_available,
+        _prepare_gpu,
     ),
     "faiss-lloyd": MethodSpec("faiss-lloyd", "lloyd", "cpu", 25.0, _train_faiss_lloyd, _always),
     "sklearn-lloyd": MethodSpec("sklearn-lloyd", "lloyd", "cpu", 300.0, _train_sklearn_lloyd, _always),

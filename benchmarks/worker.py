@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 
 from data import DATASETS, load_dataset, starts
-from methods import METHODS
+from methods import METHODS, SETTINGS, Setting
 
 
 def _cpu_model() -> str:
@@ -109,6 +109,12 @@ def _host() -> dict[str, object]:
     }
 
 
+def _passes_requested(passes: float | None, setting: Setting | None, default: float) -> float | None:
+    if setting is not None:
+        return setting.nepochs
+    return passes if passes is not None else default
+
+
 def main() -> int:
     """Train one cell, time it cold (and warm), save the centroids and print the record."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -119,10 +125,14 @@ def main() -> int:
     parser.add_argument("--k", type=int, required=True)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--passes", type=float, default=None)
+    parser.add_argument("--setting", choices=list(SETTINGS), default=None)
     parser.add_argument("--warm", choices=["yes", "no"], default="no")
     parser.add_argument("--scratch", required=True)
     parser.add_argument("--clear-triton-cache", action="store_true")
     args = parser.parse_args()
+    if args.setting is not None and args.passes is not None:
+        parser.error("--setting cannot be combined with --passes")
+    setting = SETTINGS[args.setting] if args.setting is not None else None
 
     method = METHODS[args.method]
     is_gpu = method.device == "gpu"
@@ -138,8 +148,14 @@ def main() -> int:
         return 1
     spec = DATASETS[args.data]
     x, data_info = load_dataset(args.data, args.n, args.d)
-    init = starts(x, args.k, args.seed)
-    kwargs = {"k": args.k, "spherical": spec.spherical, "seed": args.seed, "passes": args.passes}
+    kwargs: dict[str, Any] = {"k": args.k, "spherical": spec.spherical, "seed": args.seed, "passes": args.passes}
+    if setting is None:
+        init: np.ndarray | None = starts(x, args.k, args.seed)
+    else:
+        # The fit seeds itself, and the imports happen before the clock starts: they would hide a fit of milliseconds.
+        init = None
+        kwargs["setting"] = setting
+        method.prepare()
 
     begin = time.perf_counter()
     result = method.train(x, init, **kwargs)
@@ -161,15 +177,21 @@ def main() -> int:
         warm_s -= _fit_overhead_seconds(warm_result.info)
     transfer_ns = result.info.get("transfer_ns")
     transfer_s = transfer_ns / 1e9 if transfer_ns is not None else None
-    if is_gpu:
+    if "train_seconds" in result.info:
         info["train_seconds_cold"] = result.info.get("train_seconds")
         info["train_seconds_warm"] = warm_result.info.get("train_seconds") if warm_result is not None else None
+    if "assign_ns" in result.info:
+        info["assign_seconds_cold"] = result.info["assign_ns"] / 1e9
+        warm_assign = warm_result.info.get("assign_ns") if warm_result is not None else None
+        info["assign_seconds_warm"] = None if warm_assign is None else warm_assign / 1e9
+    if is_gpu:
         info["triton_cache"] = triton_cache
 
     scratch = Path(args.scratch)
     scratch.mkdir(parents=True, exist_ok=True)
     passes_tag = "default" if args.passes is None else f"{args.passes:g}"
-    path = scratch / f"{args.method}-{args.data}-n{args.n}-k{args.k}-s{args.seed}-p{passes_tag}.npy"
+    setting_tag = "" if setting is None else f"-r{setting.name}"
+    path = scratch / f"{args.method}-{args.data}-n{args.n}-k{args.k}-s{args.seed}-p{passes_tag}{setting_tag}.npy"
     np.save(path, result.centroids, allow_pickle=False)
 
     versions = _versions(args.method)
@@ -193,7 +215,7 @@ def main() -> int:
         "d": args.d,
         "k": args.k,
         "seed": args.seed,
-        "passes_requested": args.passes if args.passes is not None else method.default_passes,
+        "passes_requested": _passes_requested(args.passes, setting, method.default_passes),
         "passes_used": result.passes_used,
         "cold_s": cold_s,
         "warm_s": warm_s,
