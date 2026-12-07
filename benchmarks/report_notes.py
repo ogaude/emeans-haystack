@@ -191,3 +191,6 @@ VERSION_TIME_NOTE = (
     "These wall times include everything around the fits and are not interpreted "
     "here; speed is not the claim of this page."
 )
+
+# The owner's decision on the defaults; rendered at the top of the defaults section when not empty.
+DEFAULTS_DECISION = ""
