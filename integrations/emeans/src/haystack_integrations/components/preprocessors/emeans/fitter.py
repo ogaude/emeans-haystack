@@ -83,7 +83,7 @@ class EmeansFitter:
         :param nepochs: Passes over the data; fractional values are allowed.
         :param precision: Number format of the nearest-centroid search on GPU. On CPU everything is FP32.
         :param device: `"auto"`, `"cpu"`, `"gpu"` (any GPU), `"rocm"` (AMD only) or `"cuda"` (deprecated alias of
-            `"gpu"`). On AMD, install `emeans-core[rocm]`.
+            `"gpu"`). On AMD, install ROCm PyTorch, then `emeans-haystack[rocm]`.
         :param gpu_threshold: With `device="auto"`, a GPU is used only when `n * k` is at least this value.
         :param seed: Seeds starting centroids, shuffling and cluster revival.
         :param deterministic: On GPU, request deterministic algorithms during training. No effect on CPU. On

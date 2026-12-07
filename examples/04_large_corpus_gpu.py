@@ -7,7 +7,8 @@ Example 4: fit e-means on a large corpus on a GPU (synthetic 768-d embeddings).
 
 Run it from integrations/emeans in an env with a GPU build of PyTorch, for example
 `hatch run gpu:run ../../examples/04_large_corpus_gpu.py` (or `gpu-fork:run` with emeans-rocm installed).
-It uses device="gpu", so it raises where no GPU is usable. On AMD, install `emeans-core[rocm]`.
+It uses device="gpu", so it raises where no GPU is usable. On AMD, install ROCm PyTorch,
+then `emeans-haystack[rocm]`.
 """
 
 # ruff: noqa: T201 (examples print their results)

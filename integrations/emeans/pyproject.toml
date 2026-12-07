@@ -27,7 +27,9 @@ classifiers = [
 dependencies = ["haystack-ai>=3.5", "emeans-core>=0.2,<0.3", "numpy>=2.0"]
 
 [project.optional-dependencies]
-gpu = ["emeans-core[rocm]"]
+# gpu: PyTorch from PyPI (CUDA build on Linux). rocm: emeans-rocm only; install ROCm PyTorch first, never with `gpu`.
+gpu = ["torch"]
+rocm = ["emeans-core[rocm]"]
 
 [project.urls]
 Documentation = "https://github.com/ogaude/emeans-haystack/tree/main/integrations/emeans#readme"
