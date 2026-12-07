@@ -336,7 +336,7 @@ class TestBackendHint:
         self._fake_torch(monkeypatch, "6.4")
         monkeypatch.setattr(_engine, "backend_info", lambda: {"emeans_rocm_usable": False})
         assert _engine.backend_hint(self._gpu()) == (
-            "(pip install emeans-rocm for Triton kernels and BF16/FP16 on RX 9000 GPUs)"
+            '(pip install "emeans-haystack[rocm]" for Triton kernels and BF16/FP16 on RX 9000 GPUs)'
         )
 
     def test_no_hint_when_rocm_package_usable(self, monkeypatch: pytest.MonkeyPatch) -> None:

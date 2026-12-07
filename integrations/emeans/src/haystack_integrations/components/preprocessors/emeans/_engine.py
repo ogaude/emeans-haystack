@@ -24,8 +24,8 @@ _CUDA_WARNED: set[str] = set()  # holds "cuda" once the deprecation warning was 
 _NATIVE_NOTES_WARNED: set[str] = set()  # notes already logged; only "Triton rung failed, using native" is logged once
 _STOCK_ENGINE = "faiss"  # `Backend.engine` of the stock faiss e-means engine on the GPU
 
-# `pip install emeans-core[rocm]` installs emeans-rocm, so this wording stays valid.
-_EMEANS_ROCM_HINT = "(pip install emeans-rocm for Triton kernels and BF16/FP16 on RX 9000 GPUs)"
+# The `rocm` extra is `emeans-core[rocm]`: emeans-core sets the supported emeans-rocm range.
+_EMEANS_ROCM_HINT = '(pip install "emeans-haystack[rocm]" for Triton kernels and BF16/FP16 on RX 9000 GPUs)'
 
 
 def _reset_warnings() -> None:
