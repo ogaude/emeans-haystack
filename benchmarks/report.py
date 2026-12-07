@@ -22,11 +22,11 @@ from data import COHERE_SUBSET_ROWS_SHA256, COHERE_SUBSET_SEED, PROVENANCE_KEYS
 from methods import METHODS
 from precision import KS as PRECISION_KS
 from precision import PCell, precision_grid
+from report_util import ABOVE_1E10, _num, _nxk, _span, _table, load_records
 from run_grid import DEFAULT_CAP_MIN, METHOD_NS, NS, SEEDS, SWEEP_CELLS, SWEEP_PASSES, WARM_MAX_S, Cell, full_grid
 
 BENCH_DIR = Path(__file__).resolve().parent
 OBJECTIVE_TOLERANCE = 0.005
-ABOVE_1E10 = 1e10
 GPU_NOT_HELP = "GPU does not help"
 CPU_WINS = "CPU e-means wins"
 NOT_COMPARABLE = "not comparable"
@@ -47,7 +47,6 @@ DEGENERATE_ROWS_PER_CENTROID = 2
 SAME_OBJECTIVE = 1e-4
 SLOW_SEED_FACTOR = 1.10  # a cold seed above 110 % of its cell's fastest seed counts as slow
 RATIO_AS_TIMES = 2
-_BIG = 1000
 
 
 @dataclass(frozen=True)
@@ -85,32 +84,6 @@ class Row:
     def end_to_end(self) -> float:
         """Seconds including the host-to-device transfer."""
         return self.seconds + self.transfer_s
-
-
-def load_records(path: Path) -> list[dict[str, Any]]:
-    """
-    Read records, ignoring malformed lines and keeping the last record of a repeated key.
-
-    :param path: JSONL file.
-    :returns: The records in file order.
-    """
-    by_key: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            sys.stderr.write(f"{path}:{number}: malformed line ignored\n")
-            continue
-        key = record.get("key")
-        if key is None:
-            continue
-        if key not in by_key:
-            order.append(key)
-        by_key[key] = record
-    return [by_key[key] for key in order]
 
 
 def aggregate(records: Iterable[dict[str, Any]]) -> list[Row]:
@@ -195,22 +168,6 @@ def marks(cell_rows: Sequence[Row]) -> list[str]:
         comparable = comparable or ok
         out += found
     return out if comparable else [NOT_COMPARABLE]
-
-
-def _num(value: float | None) -> str:
-    if value is None:
-        return "-"
-    return f"{value:.3g}" if abs(value) < _BIG else f"{value:.0f}"
-
-
-def _span(median: float, low: float, high: float) -> str:
-    return f"{_num(median)} [{_num(low)}-{_num(high)}]"
-
-
-def _nxk(n: int, k: int) -> str:
-    value = n * k
-    text = f"{value:.1e}".replace("e+0", "e").replace("e+", "e")
-    return f"{text} (>= 1e10)" if value >= ABOVE_1E10 else text
 
 
 def _hours(seconds: float) -> str:
@@ -402,13 +359,6 @@ def _engine_lines(ok: list[dict[str, Any]]) -> list[str]:
         return []
     out = ["- e-means engine per method:"]
     out += [f"  - {method}: {', '.join(sorted(found))}" for method, found in sorted(sources.items())]
-    return out
-
-
-def _table(header: list[str], body: list[list[str]]) -> list[str]:
-    out = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
-    out += ["| " + " | ".join(row) + " |" for row in body]
-    out.append("")
     return out
 
 
