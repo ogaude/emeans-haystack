@@ -138,3 +138,47 @@ def test_speed_jsonl_holds_only_lloyd_records_and_every_emeans_record_names_its_
     for r in rows:
         if r["method"] not in ("faiss-lloyd", "sklearn-lloyd"):
             assert (r.get("versions") or {}).get("emeans_core"), f"no emeans_core in {r['key']}"
+
+
+# Methods whose defaults-grid records are measured; 07-07 adds the GPU methods.
+DEFAULTS_DONE = ("emeans-cpu",)
+DEFAULTS_SIZES = {(1_000, 32), (10_000, 100), (10_000, 1_000), (100_000, 100)}
+SETTING_RECIPES = {"haystack": (5.0, "sample"), "p20-sample": (20.0, "sample"), "p5-kpp": (5.0, "k-means++")}
+
+
+def _defaults(method: str) -> list[dict[str, Any]]:
+    return [r for r in _load("defaults.jsonl") if r["method"] == method]
+
+
+def test_defaults_jsonl_holds_the_full_small_size_grid_per_finished_method() -> None:
+    for method in DEFAULTS_DONE:
+        rows = _defaults(method)
+        assert len(rows) == 640, method
+        assert all(r["status"] == "ok" for r in rows)
+        assert len({r["key"] for r in rows}) == 640
+        assert Counter(r["timing"] for r in rows) == {"cold": 320, "warm": 320}
+        assert {(r["n"], r["k"]) for r in rows} == DEFAULTS_SIZES
+        assert {r["data"] for r in rows} == {"random", "cohere"}
+        assert {r["seed"] for r in rows} == set(range(10))
+        assert Counter(r["setting"] for r in rows) == dict.fromkeys(("haystack", "p20-sample", "p5-kpp", "core"), 160)
+
+
+def test_defaults_records_name_emeans_core_0_2_5_and_one_package_version() -> None:
+    for method in DEFAULTS_DONE:
+        rows = _defaults(method)
+        assert {r["versions"]["emeans_core"] for r in rows} == {"0.2.5"}
+        assert len({r["versions"]["emeans_haystack"] for r in rows}) == 1
+
+
+def test_defaults_records_used_the_passes_and_seeding_of_their_setting() -> None:
+    for method in DEFAULTS_DONE:
+        for r in _defaults(method):
+            # every small size has n x k <= 1e7, where the emeans-core defaults are 20 passes with k-means++
+            passes, init = SETTING_RECIPES.get(r["setting"], (20.0, "k-means++"))
+            assert (r["passes_used"], r["init_used"]) == (passes, init), r["key"]
+
+
+def test_defaults_runs_stayed_inside_07_to_23_local_time() -> None:
+    for method in DEFAULTS_DONE:
+        for r in _defaults(method):
+            assert 7 <= datetime.fromisoformat(r["timestamp"]).astimezone(CET).hour < 23, r["key"]
