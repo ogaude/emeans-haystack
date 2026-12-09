@@ -7,9 +7,9 @@ through `hatch run`, from this `benchmarks/` folder. Nothing here is published o
 
 | Method | What it is | Env |
 |---|---|---|
-| `emeans-gpu-triton-fp32`, `emeans-gpu-triton-bf16` | e-means on GPU through emeans-rocm 0.2.9 (PyPI) (Triton kernels, FP32 and BF16); the precision study ran on 0.2.6 | `bench-gpu-fork` |
+| `emeans-gpu-triton-fp32`, `emeans-gpu-triton-bf16` | e-means on GPU through emeans-rocm 0.2.16 (PyPI) (Triton kernels, FP32 and BF16); the precision study ran on 0.2.6 | `bench-gpu-fork` |
 | `emeans-gpu-native-fp32` | e-means on GPU through stock upstream e-means (native FP32 rung) | `bench-gpu` |
-| `emeans-cpu` | e-means on CPU through emeans-core 0.2.0 | `bench-cpu` |
+| `emeans-cpu` | e-means on CPU through emeans-core 0.2.5 | `bench-cpu` |
 | `faiss-lloyd` | `faiss.Kmeans`, Lloyd's k-means baseline | `bench-cpu` |
 | `sklearn-lloyd` | scikit-learn `KMeans(algorithm="lloyd")`, Lloyd's k-means baseline | `bench-cpu` |
 
@@ -54,19 +54,19 @@ Three hatch envs, all local. The two GPU envs are AMD ROCm only and are never bu
 
 | Env | Use |
 |---|---|
-| `bench-cpu` | CPU methods, data fetch, report, ARI script, lint, types (pins `emeans-core==0.2.0`, `faiss-cpu==1.16.1`) |
+| `bench-cpu` | CPU methods, data fetch, report, ARI script, lint, types (pins `emeans-core==0.2.5`, `faiss-cpu==1.16.1`) |
 | `bench-gpu` | stock upstream e-means on GPU (`torch` ROCm build pinned in `pyproject.toml`, installed from the AMD index) |
-| `bench-gpu-fork` | `emeans-rocm==0.2.9` (PyPI) on GPU for speed; the precision study (`results/precision.jsonl`) was made with 0.2.6 |
+| `bench-gpu-fork` | `emeans-rocm==0.2.16` (PyPI) on GPU for speed; the precision study (`results/precision.jsonl`) was made with 0.2.6 |
 
 The first run of each env builds it. After editing the package, refresh one env with `hatch env remove <env>`
 (the next run rebuilds it); `hatch env prune` removes all of them, the GPU envs included, and is rarely what you
 want.
 
-`bench-gpu-fork` installs `emeans-core[rocm]`, with emeans-rocm locked by `emeans-rocm==0.2.9` (PyPI), on top of
+`bench-gpu-fork` installs `emeans-core[rocm]`, with emeans-rocm locked by `emeans-rocm==0.2.16` (PyPI), on top of
 the ROCm torch of `bench-gpu`, and its records
-store `versions.emeans_source` as `"emeans-rocm 0.2.9"` (the stock envs store a `faiss-cpu` label; the older
+store `versions.emeans_source` as `"emeans-rocm 0.2.16"` (the stock envs store a `faiss-cpu` label; the older
 archives say `"emeans-rocm 0.2.6"`, `"e-means-rocm"` or `"faiss-cpu"`). The e-means records carry
-`versions.emeans_core` (0.2.0), and `defaults_ari.py` refuses records of any other version. Reproducing the
+`versions.emeans_core` (0.2.5), and `defaults_ari.py` refuses records of any other version. Reproducing the
 precision study needs `emeans-rocm==0.2.6`.
 
 ```bash
@@ -200,7 +200,7 @@ hatch run bench-gpu:run run_grid.py --defaults --methods emeans-gpu-native-fp32
 hatch run bench-cpu:run run_grid.py --defaults --status        # what is missing
 ```
 
-The existing main grid is rerun on emeans-core 0.2.0 and emeans-rocm 0.2.9 with the commands of "Full run".
+The existing main grid is rerun on emeans-core 0.2.5 and emeans-rocm 0.2.16 with the commands of "Full run".
 
 ### ARI between settings
 

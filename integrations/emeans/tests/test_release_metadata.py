@@ -10,11 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_gpu_fork_env_gets_emeans_rocm_through_emeans_core_locked_to_0_2_9() -> None:
+def test_gpu_fork_env_gets_emeans_rocm_through_emeans_core_locked_to_0_2_16() -> None:
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     deps = config["tool"]["hatch"]["envs"]["gpu-fork"]["extra-dependencies"]
     rocm = [d for d in deps if re.match(r"emeans-rocm\b", d)]
-    assert rocm == ["emeans-rocm==0.2.9"]
+    assert rocm == ["emeans-rocm==0.2.16"]
     assert "emeans-core[rocm]" in deps
 
 

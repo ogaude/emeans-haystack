@@ -9,7 +9,7 @@ detached = true
 installer = "uv"
 dependencies = [
     "emeans-haystack @ {root:parent:uri}/integrations/emeans",
-    "emeans-core==0.2.0",
+    "emeans-core==0.2.5",
     "faiss-cpu==1.16.1",
     "scikit-learn",
     "scipy",
@@ -38,15 +38,15 @@ extra-dependencies = ["torch[device-{env:EMEANS_ROCM_GFX:gfx1200}]==2.14.0+rocm1
 env-vars = { UV_EXTRA_INDEX_URL = "https://stable.repo.amd.com/rocm/whl-next/", UV_INDEX_STRATEGY = "unsafe-best-match", OMP_NUM_THREADS = "{env:BENCH_THREADS:10}" }
 
 # Adds `emeans-core[rocm]`, which brings emeans-rocm, to the ROCm torch of the `bench-gpu` env. The
-# `emeans-rocm==0.2.9` entry only locks the version, so that all GPU figures come from one release. A child env's
+# `emeans-rocm==0.2.16` entry only locks the version, so that all GPU figures come from one release. A child env's
 # `extra-dependencies` replace the template list, so the torch pin is repeated here. The accepted dependency-confusion
 # risk of `bench-gpu` (unsafe-best-match with the AMD extra index) also covers `emeans-rocm`: it is pinned exactly,
-# PyPI is the intended source, the AMD index returned 404 for `emeans-rocm` on 2026-11-23, 2026-11-27 and 2026-12-07 (PyPI lists 0.2.9 on
-# 2026-12-07), and the pin is revisited by hand, never auto-bumped. The precision study (results/precision.jsonl) was
+# PyPI is the intended source, the AMD index returned 404 for `emeans-rocm` on 2026-11-23, 2026-11-27 and 2026-12-07 (PyPI lists 0.2.16 on
+# 2026-12-09), and the pin is revisited by hand, never auto-bumped. The precision study (results/precision.jsonl) was
 # made with emeans-rocm 0.2.6, so reproducing it needs that pin.
 [tool.hatch.envs.bench-gpu-fork]
 template = "bench-gpu"
-extra-dependencies = ["torch[device-{env:EMEANS_ROCM_GFX:gfx1200}]==2.14.0+rocm10.1.0", "emeans-core[rocm]", "emeans-rocm==0.2.9"]
+extra-dependencies = ["torch[device-{env:EMEANS_ROCM_GFX:gfx1200}]==2.14.0+rocm10.1.0", "emeans-core[rocm]", "emeans-rocm==0.2.16"]
 
 [tool.pytest.ini_options]
 addopts = "--strict-markers"
