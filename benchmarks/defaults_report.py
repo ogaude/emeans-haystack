@@ -621,6 +621,9 @@ def _notes_section(rows: list[DefaultsRow]) -> list[str]:
         (
             f"- The seeds ({seeds_small} at the small sizes, {seeds_main} at the existing ones) change the fit, not "
             "the data: each size uses one fixed data sample."
+            if seeds_main
+            else f"- The seeds ({seeds_small} at the small sizes) change the fit, not the data: each size uses one "
+            "fixed data sample."
         ),
         (
             "- With the same seed, sampling and k-means++ do not start from the same rows, and the CPU and the GPU "
@@ -633,6 +636,7 @@ def _notes_section(rows: list[DefaultsRow]) -> list[str]:
         ),
         "- CPU fits at 1000 x 32 are single-threaded in emeans-core.",
         "- One AMD RX 9060 XT is the only GPU measured.",
+        f"- {notes.CPU_SPOT_CHECK_NOTE}",
         "",
     ]
 

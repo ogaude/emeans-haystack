@@ -192,5 +192,19 @@ VERSION_TIME_NOTE = (
     "here; speed is not the claim of this page."
 )
 
+# The existing sizes were not rerun on emeans-core (owner, 2026-12-09); this is the check that replaced the rerun.
+CPU_SPOT_CHECK_NOTE = (
+    "CPU engine check: the existing sizes were not measured again on emeans-core 0.2.5. Instead, the eight Cohere "
+    "main cells ran once with seed 0 and the shared start, and were compared with the archived records "
+    "(`speed-pre-emeans-core.jsonl`: Haystack's own backend, faiss-cpu 1.16.0). The objectives are within "
+    "-0.26 % to +0.01 % of the archive, except at 100000 x 65536 (-1.3 %, lower is better); fit times are "
+    "x0.66 to x1.03 of the archived ones. The 100000 x 65536 gap comes from faiss-cpu 1.16.1, which places "
+    "revived centroids differently: a direct faiss run with the same start and the same explicit "
+    "`unused_threshold=0.1` that emeans-core passes gives the same objective. That cell has about 1.5 rows per "
+    "centroid, where revival matters most. faiss-cpu 1.16.1 also added a cost-based revival rule as its default "
+    "(`unused_threshold=None`), which emeans-core 0.2.5 does not use; on that cell it gave a 5 % lower objective "
+    "in the same time. It was not measured elsewhere, and none of the figures on this page use it."
+)
+
 # The owner's decision on the defaults; rendered at the top of the defaults section when not empty.
 DEFAULTS_DECISION = ""

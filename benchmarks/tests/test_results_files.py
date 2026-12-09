@@ -182,3 +182,15 @@ def test_defaults_runs_stayed_inside_07_to_23_local_time() -> None:
     for method in DEFAULTS_DONE:
         for r in _defaults(method):
             assert 7 <= datetime.fromisoformat(r["timestamp"]).astimezone(CET).hour < 23, r["key"]
+
+
+def test_speed_jsonl_holds_the_cpu_spot_check_on_emeans_core_0_2_5() -> None:
+    rows = [r for r in _load("speed.jsonl") if (r.get("versions") or {}).get("emeans_core") == "0.2.5"]
+    assert len(rows) == 16
+    assert {(r["method"], r["data"], r["seed"], r["kind"]) for r in rows} == {("emeans-cpu", "cohere", 0, "main")}
+    assert {(r["n"], r["k"]) for r in rows} == {
+        (n, k) for n in (100_000, 1_000_000) for k in (1024, 4096, 16384, 65536)
+    }
+    assert all(r["status"] == "ok" for r in rows if r["timing"] == "cold")
+    assert all(r["init_used"] == "given" for r in rows if r["status"] == "ok")
+    assert all(7 <= datetime.fromisoformat(r["timestamp"]).astimezone(CET).hour < 23 for r in rows)
