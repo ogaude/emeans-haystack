@@ -163,10 +163,10 @@ def test_defaults_jsonl_holds_the_full_small_size_grid_per_finished_method() -> 
         assert Counter(r["setting"] for r in rows) == dict.fromkeys(("haystack", "p20-sample", "p5-kpp", "core"), 160)
 
 
-def test_defaults_records_name_emeans_core_0_2_5_and_one_package_version() -> None:
+def test_defaults_records_name_emeans_core_0_2_6_and_one_package_version() -> None:
     for method in DEFAULTS_DONE:
         rows = _defaults(method)
-        assert {r["versions"]["emeans_core"] for r in rows} == {"0.2.5"}
+        assert {r["versions"]["emeans_core"] for r in rows} == {"0.2.6"}
         assert len({r["versions"]["emeans_haystack"] for r in rows}) == 1
 
 
@@ -184,8 +184,8 @@ def test_defaults_runs_stayed_inside_07_to_23_local_time() -> None:
             assert 7 <= datetime.fromisoformat(r["timestamp"]).astimezone(CET).hour < 23, r["key"]
 
 
-def test_speed_jsonl_holds_the_cpu_spot_check_on_emeans_core_0_2_5() -> None:
-    rows = [r for r in _load("speed.jsonl") if (r.get("versions") or {}).get("emeans_core") == "0.2.5"]
+def test_speed_jsonl_holds_the_cpu_spot_check_on_emeans_core_0_2_6() -> None:
+    rows = [r for r in _load("speed.jsonl") if (r.get("versions") or {}).get("emeans_core") == "0.2.6"]
     assert len(rows) == 16
     assert {(r["method"], r["data"], r["seed"], r["kind"]) for r in rows} == {("emeans-cpu", "cohere", 0, "main")}
     assert {(r["n"], r["k"]) for r in rows} == {

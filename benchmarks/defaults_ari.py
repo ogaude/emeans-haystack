@@ -32,7 +32,7 @@ from run_grid import DEFAULTS_SEEDS, DEFAULTS_SIZES, KS, METHOD_NS, NS, SEEDS, C
 
 BENCH_DIR = Path(__file__).resolve().parent
 SCHEMA = 1
-EXPECTED_CORE = "0.2.5"
+EXPECTED_CORE = "0.2.6"
 EXPECTED_ROCM = "emeans-rocm 0.2.16"
 # The device emeans-core picks for itself from `n * k` (GPU at or above this), against the Haystack component's
 # `gpu_threshold` of 1e10 (`ABOVE_1E10`): at the same settings the two default sets differ in device.

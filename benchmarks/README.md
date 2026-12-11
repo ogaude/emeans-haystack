@@ -9,7 +9,7 @@ through `hatch run`, from this `benchmarks/` folder. Nothing here is published o
 |---|---|---|
 | `emeans-gpu-triton-fp32`, `emeans-gpu-triton-bf16` | e-means on GPU through emeans-rocm 0.2.16 (PyPI) (Triton kernels, FP32 and BF16); the precision study ran on 0.2.6 | `bench-gpu-fork` |
 | `emeans-gpu-native-fp32` | e-means on GPU through stock upstream e-means (native FP32 rung) | `bench-gpu` |
-| `emeans-cpu` | e-means on CPU through emeans-core 0.2.5 | `bench-cpu` |
+| `emeans-cpu` | e-means on CPU through emeans-core 0.2.6 | `bench-cpu` |
 | `faiss-lloyd` | `faiss.Kmeans`, Lloyd's k-means baseline | `bench-cpu` |
 | `sklearn-lloyd` | scikit-learn `KMeans(algorithm="lloyd")`, Lloyd's k-means baseline | `bench-cpu` |
 
@@ -66,7 +66,7 @@ want.
 the ROCm torch of `bench-gpu`, and its records
 store `versions.emeans_source` as `"emeans-rocm 0.2.16"` (the stock envs store a `faiss-cpu` label; the older
 archives say `"emeans-rocm 0.2.6"`, `"e-means-rocm"` or `"faiss-cpu"`). The e-means records carry
-`versions.emeans_core` (0.2.5), and `defaults_ari.py` refuses records of any other version. Reproducing the
+`versions.emeans_core` (0.2.6), and `defaults_ari.py` refuses records of any other version. Reproducing the
 precision study needs `emeans-rocm==0.2.6`.
 
 ```bash
@@ -200,7 +200,7 @@ hatch run bench-gpu:run run_grid.py --defaults --methods emeans-gpu-native-fp32
 hatch run bench-cpu:run run_grid.py --defaults --status        # what is missing
 ```
 
-The existing main grid is rerun on emeans-core 0.2.5 and emeans-rocm 0.2.16 with the commands of "Full run".
+The existing main grid is rerun on emeans-core 0.2.6 and emeans-rocm 0.2.16 with the commands of "Full run".
 
 ### ARI between settings
 
