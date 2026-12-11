@@ -308,7 +308,7 @@ def _protocol(records: list[dict[str, Any]], precision_records: list[dict[str, A
             "a worker past its hard timeout is listed as `timed out after X h`."
         ),
         "- 100k x 65536 is degenerate: about 1.5 points per centroid.",
-        "- Lloyd's k-means is the baseline here; e-means is not k-means.",
+        "- Lloyd's k-means is the baseline here; e-means is a mini-batch k-means.",
         (
             f"- Marks are computed from the data. `{GPU_NOT_HELP}`: the best GPU e-means end-to-end median is not "
             f"below the CPU e-means median. `{CPU_WINS}`: CPU e-means is strictly faster than every other method "

@@ -39,7 +39,7 @@ Generated 2026-11-27T14:46:09+00:00.
 - Cold: the first run in a fresh process, including the backend probe and Triton JIT with the persistent Triton cache (recorded per row). Warm: a repeat in the same process. Host-to-device transfer is timed separately and subtracted; GPU end-to-end below adds it back.
 - Time cap: a cell whose probe estimate exceeds the cap is listed as `not run: est. X h`, never dropped; a worker past its hard timeout is listed as `timed out after X h`.
 - 100k x 65536 is degenerate: about 1.5 points per centroid.
-- Lloyd's k-means is the baseline here; e-means is not k-means.
+- Lloyd's k-means is the baseline here; e-means is a mini-batch k-means.
 - Marks are computed from the data. `GPU does not help`: the best GPU e-means end-to-end median is not below the CPU e-means median. `CPU e-means wins`: CPU e-means is strictly faster than every other method (GPU end-to-end) and its objective is within OBJECTIVE_TOLERANCE = 0.005 (0.5 %) of the best Lloyd median. A `(cold)` suffix means the cold timings were compared.
 
 ## Passes to the same objective
