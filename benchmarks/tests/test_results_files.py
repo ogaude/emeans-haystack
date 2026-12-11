@@ -49,7 +49,7 @@ def test_bench_gpu_fork_env_pins_emeans_rocm_0_2_16_exactly() -> None:
 def test_bench_cpu_env_pins_emeans_core_and_faiss_for_every_env() -> None:
     config = tomllib.loads((BENCH / "pyproject.toml").read_text(encoding="utf-8"))
     deps = config["tool"]["hatch"]["envs"]["bench-cpu"]["dependencies"]
-    assert "emeans-core==0.2.5" in deps
+    assert "emeans-core==0.2.6" in deps
     assert "faiss-cpu==1.16.1" in deps
 
 

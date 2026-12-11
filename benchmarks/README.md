@@ -54,7 +54,7 @@ Three hatch envs, all local. The two GPU envs are AMD ROCm only and are never bu
 
 | Env | Use |
 |---|---|
-| `bench-cpu` | CPU methods, data fetch, report, ARI script, lint, types (pins `emeans-core==0.2.5`, `faiss-cpu==1.16.1`) |
+| `bench-cpu` | CPU methods, data fetch, report, ARI script, lint, types (pins `emeans-core==0.2.6`, `faiss-cpu==1.16.1`) |
 | `bench-gpu` | stock upstream e-means on GPU (`torch` ROCm build pinned in `pyproject.toml`, installed from the AMD index) |
 | `bench-gpu-fork` | `emeans-rocm==0.2.16` (PyPI) on GPU for speed; the precision study (`results/precision.jsonl`) was made with 0.2.6 |
 

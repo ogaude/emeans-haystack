@@ -9,7 +9,7 @@ detached = true
 installer = "uv"
 dependencies = [
     "emeans-haystack @ {root:parent:uri}/integrations/emeans",
-    "emeans-core==0.2.5",
+    "emeans-core==0.2.6",
     "faiss-cpu==1.16.1",
     "scikit-learn",
     "scipy",
