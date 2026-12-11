@@ -13,7 +13,7 @@ through `hatch run`, from this `benchmarks/` folder. Nothing here is published o
 | `faiss-lloyd` | `faiss.Kmeans`, Lloyd's k-means baseline | `bench-cpu` |
 | `sklearn-lloyd` | scikit-learn `KMeans(algorithm="lloyd")`, Lloyd's k-means baseline | `bench-cpu` |
 
-e-means is not k-means. Lloyd's k-means appears only as the baseline.
+e-means is a mini-batch k-means. Lloyd's k-means, the classic algorithm, appears only as the baseline.
 
 ## Protocol
 
