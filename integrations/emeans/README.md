@@ -48,6 +48,7 @@ stock faiss-cpu e-means engine is tried on the GPU in native FP32 before falling
 
 With `device="auto"`, a GPU fit that fails, or that needs more memory than is free, starts again on the CPU. A warning
 comes first, because the CPU fit can take much longer, and `stats["fallback_code"]` is `"gpu_error"` or `"gpu_memory"`.
+With `init="k-means++"` or `"auto"`, only the first such warning in a process comes before the CPU fit; later ones follow it.
 The clusterer does the same when a GPU fails while assigning. To get an error instead, set `device="gpu"`.
 
 The package passes `unused_threshold=0.1` (`0.0` when d <= 2) to every e-means engine, so it keeps mass-based
@@ -124,7 +125,7 @@ small inputs, up to about 1,000 documents, whose clusters are well separated:
 
 It is not the default because of its cost: it runs on the CPU even when the fit runs on a GPU, and its time grows with
 `n * k`. At `n * k = 1e7` with 20 passes it made warm CPU fits about 1.5 times slower and warm GPU fits (Triton BF16) 9
-to 19 times slower. `init="auto"` uses it only when `n * k` is at most 1e7; `init="k-means++"` uses it at every size.
+to 21 times slower. `init="auto"` uses it only when `n * k` is at most 1e7; `init="k-means++"` uses it at every size.
 
 ```python
 EmeansFitter(model_path="clusters.npz", target_cluster_size=20, init="k-means++")

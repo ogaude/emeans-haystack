@@ -650,6 +650,61 @@ class TestGpuFitFallback:
         assert stats["fallback_code"] == "gpu_memory"
 
 
+class TestGpuFitFallbackWithSeeding:
+    @staticmethod
+    def _gpu(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        """Select a fake GPU that seeds and then fails; return a log with one entry per seeding run."""
+        seedings: list[int] = []
+        real_seeding = core_backend.kmeans_plusplus
+
+        def counting(x: np.ndarray, k: int, seed: int) -> np.ndarray:
+            seedings.append(seed)
+            return real_seeding(x, k, seed)
+
+        def failing_after_seeding(*_args: Any, seeds: Callable[[], Any], **_kwargs: Any) -> FitOutput:
+            try:
+                seeds()
+            except Exception as error:
+                raise core_backend._SeedingFailed(error) from error
+            msg = "kernel crashed"
+            raise RuntimeError(msg)
+
+        monkeypatch.setattr(fitter, "select_backend", lambda **_kw: Backend("nvidia-auto", "Fake GPU", "auto"))
+        monkeypatch.setattr(core_backend, "kmeans_plusplus", counting)
+        monkeypatch.setattr(core_backend, "_fit_gpu", failing_after_seeding)
+        return seedings
+
+    @pytest.mark.parametrize("init", ["k-means++", "auto"])
+    def test_seeds_once_and_warns_on_every_run(
+        self,
+        tmp_path: Path,
+        make_docs: MakeDocs,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        init: str,
+    ) -> None:
+        seedings = self._gpu(monkeypatch)
+        component = make_fitter(tmp_path, precision="fp32", init=init, overwrite=True)
+        for _ in range(2):
+            seedings.clear()
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                stats = component.run(documents=make_docs(40))["stats"]
+            assert len(seedings) == 1
+            assert stats["fallback_code"] == "gpu_error"
+            ours = [r.getMessage() for r in warnings_in(caplog) if r.name == _engine.__name__]
+            assert ours == [stats["fallback_reason"]]
+
+    def test_seeding_error_is_raised_as_it_is(
+        self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        seedings = self._gpu(monkeypatch)
+        with caplog.at_level(logging.WARNING), pytest.raises(ValueError, match="non-negative"):
+            make_fitter(tmp_path, precision="fp32", init="k-means++", seed=-1).run(documents=make_docs(40))
+        assert len(seedings) == 1
+        assert warnings_in(caplog) == []
+
+
 class TestNoExtraAssignmentPass:
     @pytest.mark.parametrize(
         ("kwargs", "labels"),

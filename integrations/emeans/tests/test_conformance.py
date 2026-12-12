@@ -29,7 +29,7 @@ NAMESPACE_ROOT = INTEGRATION_ROOT / "src" / "haystack_integrations"
 # Anchored on the first character so the scan skips its own pattern literal.
 # Two names are allowed: the "++" seeding method, a value of the fitter's `init`, and "mini-batch" plus the k- name,
 # which is what e-means is. The bare name is reserved for Lloyd's algorithm.
-NAMING_RE = re.compile(r"(?<!mini-batch )(?!k-means\+\+)k-?means", re.IGNORECASE)
+NAMING_RE = re.compile(r"(?<!mini-batch )(?!k-means\+\+|kmeans_plusplus)k-?means", re.IGNORECASE)
 
 
 def _python_files() -> Iterator[Path]:
@@ -71,6 +71,7 @@ def test_naming_rule_allows_only_the_seeding_method_and_mini_batch() -> None:
     assert NAMING_RE.search(f"{name}++ seeding for {name}")
     assert NAMING_RE.search(f"a mini-batch {name}, so {name}")
     assert not NAMING_RE.search(f'init="{name}++"')
+    assert not NAMING_RE.search("emeans_core's k" + "means_plusplus function")
     assert not NAMING_RE.search(f"e-means is a mini-batch {name}")
 
 

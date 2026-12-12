@@ -165,24 +165,39 @@ def resolve_precision(backend: Any, requested: str, *, spherical: bool) -> tuple
     return "fp32", f"precision '{requested}' is not supported on the {backend.name} backend; using fp32"
 
 
-def fit_or_use_cpu(x: np.ndarray, k: int, *, backend: Backend, precision: str, device: str, **kwargs: Any) -> FitOutput:
+_FIT_FALLBACKS = ("gpu_memory", "gpu_error")  # CPU fallbacks decided during the fit, after the backend was selected
+
+
+def fit_or_use_cpu(
+    x: np.ndarray, k: int, *, backend: Backend, precision: str, device: str, init: str, **kwargs: Any
+) -> FitOutput:
     """
     Run `emeans_core.fit`; with `device="auto"`, warn and train on the CPU when the GPU fit cannot run or fails.
 
     emeans-core has the same fallback, but logs it once per process, so a later CPU fit could run for a long time
-    before the user learns of it. Here the warning comes before every such CPU fit.
+    before the user learns of it. Here the warning comes before every such CPU fit with `init="sample"`.
+
+    Other `init` values can run k-means++, which is slow and no GPU work. They keep emeans-core's fallback: it reuses
+    the seeds of the failed GPU fit and raises a seeding error as it is. Its own warning comes before the first CPU fit
+    of the process; the warning added here for every run comes after the fit.
 
     :param x: Prepared embeddings.
     :param k: Number of clusters.
     :param backend: The backend chosen by `select_backend`.
     :param precision: The precision from `resolve_precision`.
     :param device: A device name of emeans-core, from `map_device`.
+    :param init: The seeding method.
     :param kwargs: Other arguments of `emeans_core.fit`.
     :returns: The fit; after a fallback its info has `fallback_code` (`"gpu_memory"` or `"gpu_error"`) and
         `fallback_reason`.
     """
     if device != "auto" or backend.kind != "gpu":
-        return fit(x, k, backend=backend, precision=precision, device=device, **kwargs)
+        return fit(x, k, backend=backend, precision=precision, device=device, init=init, **kwargs)
+    if init != "sample":
+        out = fit(x, k, backend=backend, precision=precision, device=device, init=init, **kwargs)
+        if out.info.get("fallback_code") in _FIT_FALLBACKS:
+            logger.warning("{reason}", reason=out.info["fallback_reason"])
+        return out
     estimate: int | None = None
     try:
         return fit(
@@ -191,6 +206,7 @@ def fit_or_use_cpu(x: np.ndarray, k: int, *, backend: Backend, precision: str, d
             backend=backend,
             precision=precision,
             device=device,
+            init=init,
             cpu_fallback=False,
             gpu_memory_strict=True,
             **kwargs,
@@ -207,7 +223,7 @@ def fit_or_use_cpu(x: np.ndarray, k: int, *, backend: Backend, precision: str, d
         reason = f"GPU e-means failed on rung '{backend.name}' ({type(error).__name__}: {error}); used the CPU"
     # Outside the except blocks: the exception, which can hold GPU tensors, is gone before the CPU fit starts.
     logger.warning("{reason}. The CPU fit starts now and can take much longer.", reason=reason)
-    out = fit(x, k, backend=Backend("cpu", "cpu"), precision="fp32", device="cpu", **kwargs)
+    out = fit(x, k, backend=Backend("cpu", "cpu"), precision="fp32", device="cpu", init=init, **kwargs)
     info = {**out.info, "fallback_code": code, "fallback_reason": reason, "memory_estimate_bytes": estimate}
     return dataclasses.replace(out, info=info)
 
