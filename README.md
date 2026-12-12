@@ -4,9 +4,10 @@ A [Haystack](https://haystack.deepset.ai) 3.x integration that exposes e-means a
 trains it on document embeddings and saves a model, a clusterer that assigns a `cluster_id` to documents, and a
 query-time ranker that keeps the best document of each cluster. e-means is Meta FAIR's mini-batch k-means
 ([paper](https://arxiv.org/abs/2611.09501)), shipped in faiss as `contrib/e_means`. Lloyd's k-means, the classic
-algorithm, appears in this repository only as the baseline in the benchmarks.
+algorithm, appears in this repository only as the baseline in the benchmarks. Fits and assignments run through
+[emeans-core](https://github.com/ogaude/emeans-core), which picks the CPU or GPU engine.
 
-Status: beta (0.1.3). See also my other [e-means repositories](https://github.com/ogaude?tab=repositories&q=e-means).
+Status: beta (0.2.0). See also my other [e-means repositories](https://github.com/ogaude?tab=repositories&q=e-means).
 
 The package lives in [`integrations/emeans/`](integrations/emeans/README.md), and its README is the per-package
 reference. It is kept identical to what would be contributed to haystack-core-integrations (see
@@ -50,9 +51,10 @@ on CPU.
 
 On AMD, upstream e-means runs only in native FP32 through plain PyTorch. For the fast Triton kernels and BF16/FP16 on
 RX 9000 (gfx120x) GPUs, use the `[rocm]` extra (new in 0.2.0). It is `emeans-core[rocm]`, which installs emeans-rocm
-but not PyTorch. `emeans-rocm` is optional: without it, AMD fits run in native FP32. emeans-core sets the supported
-range of emeans-rocm releases, `>=0.2.5,<0.3`. A release outside that range is not used: GPU fits run on the stock
-faiss-cpu e-means engine, a warning (once per process) names the installed version and the range, and `stats["emeans_source"]` is `"faiss-cpu <version>"`.
+but not PyTorch; with emeans-core 0.2.6 that is emeans-rocm 0.2.12 or newer. `emeans-rocm` is optional: without it, AMD
+fits run in native FP32. emeans-core sets the range of emeans-rocm releases it accepts when it runs, `>=0.2.5,<0.3`. A
+release outside that range is not used: GPU fits run on the stock faiss-cpu e-means engine, a warning (once per process)
+names the installed version and the range, and `stats["emeans_source"]` is `"faiss-cpu <version>"`.
 
 Importing the package never imports PyTorch. PyTorch is loaded only when a GPU backend is considered.
 
@@ -128,8 +130,10 @@ EmeansFitter(model_path="clusters.npz", target_cluster_size=20, init="k-means++"
 
 `EmeansFitter` chooses where to run with two parameters:
 
-- `device`: `"auto"` (default), `"cpu"` or `"cuda"`. With `"auto"`, a GPU is used only when `n * k` is at least
-  `gpu_threshold` (default `1e7`). With `"cuda"` the fitter raises `RuntimeError` when no GPU backend is usable.
+- `device`: `"auto"` (default), `"cpu"`, `"gpu"` (any GPU) or `"rocm"` (AMD only). With `"auto"`, a GPU is used only
+  when `n * k` is at least `gpu_threshold` (default `1e7`). With `"gpu"` or `"rocm"` the fitter raises `RuntimeError`
+  when no such GPU is usable. The old name `"cuda"` still works as a deprecated alias of `"gpu"`. The clusterer takes
+  the same values.
 - `precision`: `"auto"` (default), `"fp32"`, `"bf16"` or `"fp16"`. It sets the number format of the nearest-centroid
   search on the GPU. On CPU everything is FP32.
 
@@ -143,8 +147,17 @@ comes first, because the CPU fit can take much longer, and `stats["fallback_code
 With `init="k-means++"` or `"auto"`, only the first such warning in a process comes before the CPU fit; later ones follow it.
 The clusterer does the same when a GPU fails while assigning. To get an error instead, set `device="gpu"`.
 
-The fit statistics tell you what ran: `stats["backend"]`, `stats["emeans_source"]` (package and version, for example
-`"faiss-cpu 1.16.0"`), `stats["fallback_reason"]` and `stats["unused_threshold"]`.
+The fit statistics tell you what ran:
+
+| Key | Content |
+|---|---|
+| `backend` | `"cpu"`, `"gpu-triton"`, `"gpu-cute"` or `"gpu-pytorch"` |
+| `emeans_source` | Package and version, for example `"faiss-cpu 1.16.1"` or `"emeans-rocm 0.2.16"` |
+| `engine` | The engine as emeans-core names it, for example `"faiss-cpu 1.16.1 NumpyEmeans"` |
+| `rung` | The GPU option that ran: `"rocm-triton"`, `"nvidia-auto"`, `"nvidia-triton"`, `"native"` or `"native-stock"`; `None` on the CPU |
+| `fallback_code` | Why a GPU was not used: `"no_gpu"`, `"no_gpu_backend"`, `"gpu_memory"` or `"gpu_error"`; `None` without a fallback |
+| `fallback_reason` | The same as text, or why a preferred GPU option was not used |
+| `unused_threshold` | The revival threshold passed to the engine |
 
 Use FP32 when stable `cluster_id`s matter: FP16/BF16 objectives stay close to FP32, but at about 100k rows they change
 document assignments almost as much as reseeding does.
@@ -275,8 +288,10 @@ GPU tests cannot run on GitHub Actions. Actions are pinned to commit SHAs.
 Third-party notices:
 
 - e-means is developed by Meta FAIR and ships in faiss (`faiss.contrib.e_means`) under the MIT license
-  (Copyright (c) Facebook, Inc. and its affiliates). This package depends on faiss-cpu and does not include its code.
-- emeans-rocm (optional, not a dependency) packages Meta's e-means code and is distributed under the MIT license.
+  (Copyright (c) Facebook, Inc. and its affiliates). This package does not include its code; faiss-cpu
+  is installed through emeans-core.
+- emeans-core, a required dependency by the same author, is distributed under the MIT license.
+- emeans-rocm (optional, installed only by the `[rocm]` extra) packages Meta's e-means code and is distributed under the MIT license.
 
 ## Citation
 

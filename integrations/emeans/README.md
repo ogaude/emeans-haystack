@@ -17,6 +17,9 @@ pip install emeans-haystack            # CPU: brings haystack-ai, emeans-core, f
 Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `emeans-core>=0.2.2,<0.3`, `numpy>=2.0`. emeans-core brings
 `faiss-cpu>=1.16.0`, the first release that contains `faiss.contrib.e_means`.
 
+Fits and assignments run through [emeans-core](https://github.com/ogaude/emeans-core), which picks the CPU or GPU
+engine.
+
 **GPU, NVIDIA:**
 
 ```bash
@@ -34,9 +37,9 @@ on CPU.
 
 On AMD, upstream e-means runs only in native FP32 through plain PyTorch. For the fast Triton kernels and BF16/FP16 on
 RX 9000 (gfx120x) GPUs, use the `[rocm]` extra (new in 0.2.0). It is `emeans-core[rocm]`, which installs emeans-rocm
-but not PyTorch.
+but not PyTorch; with emeans-core 0.2.6 that is emeans-rocm 0.2.12 or newer.
 [emeans-rocm](https://pypi.org/project/emeans-rocm/) (import name `emeans_rocm`, source at
-https://github.com/ogaude/e-means-rocm) is the author's package of Meta's e-means code under its MIT license. emeans-core sets the supported range of emeans-rocm releases, `>=0.2.5,<0.3`. A release outside that range is not used: GPU fits run on the stock faiss-cpu e-means engine (on AMD in native FP32, `stats["backend"]` `"gpu-pytorch"`), a warning (once per process) names the installed version and the range, and `stats["emeans_source"]` is `"faiss-cpu <version>"`. A source checkout of emeans-rocm on the path (not the installed wheel) has no checkable version and is used as is. When it
+https://github.com/ogaude/e-means-rocm) is the author's package of Meta's e-means code under its MIT license. emeans-core sets the supported range of emeans-rocm releases, `>=0.2.5,<0.3`. A release outside that range is not used: GPU fits run on the stock faiss-cpu e-means engine (on AMD in native FP32, `stats["backend"]` `"gpu-pytorch"`), a warning (once per process) names the installed version and the range, and `stats["emeans_source"]` is `"faiss-cpu <version>"`. A source checkout of emeans-rocm on the path is used as is only when no emeans-rocm distribution is installed; otherwise the version of the installed distribution decides. When emeans-rocm
 is installed, the GPU backends use it on every GPU, AMD and NVIDIA. Its NVIDIA path has not been re-run on hardware,
 so NVIDIA users who want the verified path leave it uninstalled. On AMD, if its Triton backend fails the start-up
 probe (for example, no Triton in your ROCm PyTorch), fits run in native FP32, and a warning (once per process) and
@@ -44,21 +47,26 @@ probe (for example, no Triton in your ROCm PyTorch), fits run in native FP32, an
 stock faiss-cpu e-means engine is tried on the GPU in native FP32 before falling back to the CPU; a warning and
 `stats["fallback_reason"]` name the backends that failed. CPU fits always use the faiss-cpu e-means. The fitter's
 `stats["emeans_source"]` names the package and version that ran, for example `"emeans-rocm 0.2.16"` or
-`"faiss-cpu 1.16.0"`, and `stats["backend"]` which backend ran.
+`"faiss-cpu 1.16.1"`, and `stats["backend"]` which backend ran.
+
+`device` is `"auto"` (default), `"cpu"`, `"gpu"` (any GPU) or `"rocm"` (AMD only), on the fitter and the clusterer. With
+`"gpu"` or `"rocm"`, a `RuntimeError` is raised when no such GPU is usable. The old name `"cuda"` still works as a
+deprecated alias of `"gpu"`.
 
 With `device="auto"`, a GPU fit that fails, or that needs more memory than is free, starts again on the CPU. A warning
 comes first, because the CPU fit can take much longer, and `stats["fallback_code"]` is `"gpu_error"` or `"gpu_memory"`.
 With `init="k-means++"` or `"auto"`, only the first such warning in a process comes before the CPU fit; later ones follow it.
 The clusterer does the same when a GPU fails while assigning. To get an error instead, set `device="gpu"`.
 
-The package passes `unused_threshold=0.1` (`0.0` when d <= 2) to every e-means engine, so it keeps mass-based
-revival of unused clusters, the rule of stock faiss and emeans-rocm 0.2.5, also on emeans-rocm 0.2.6, whose default is
-cost-based revival; `stats["unused_threshold"]` reports the value used. emeans-rocm 0.2.6 places revived centroids
-differently (along the donor cluster's long axis), so GPU fits at d > 2 are not the same as on 0.2.5; CPU fits and the
-stock faiss-cpu engine are unchanged. Models saved with an earlier version load and assign unchanged, because
-assignment from saved centroids does not depend on the engine version. A refit on emeans-rocm 0.2.6 gives assignments
-(`cluster_id`s) that differ from those of a 0.2.5 fit about as much as a different seed does, while the objectives stay
-close (figures under Benchmarks). The benchmark figures below are for emeans-rocm 0.2.6.
+The package passes `unused_threshold=0.1` (`0.0` when d <= 2) to every e-means engine, so it always uses mass-based
+revival of unused clusters, also on faiss-cpu 1.16.1 and on emeans-rocm 0.2.6, whose own default is cost-based;
+`stats["unused_threshold"]` reports the value used. The engine version still matters for a new fit: faiss-cpu 1.16.1
+and emeans-rocm 0.2.6 place revived centroids differently from the releases before them. CPU objectives on faiss-cpu
+1.16.1 were up to 1.30 % lower than on 1.16.0 in a check of 8 sizes with one seed, most at 100k x 65536 (1.5 rows per
+centroid). A refit on emeans-rocm 0.2.6 gives assignments (`cluster_id`s) that differ from those of a 0.2.5 fit about
+as much as a different seed does, while the objectives stay close (figures under Benchmarks). Models saved with an
+earlier version load and assign unchanged, because assignment from saved centroids does not depend on the engine
+version. The benchmark figures below are for emeans-rocm 0.2.6.
 
 Importing the package never imports PyTorch. PyTorch is loaded only when a GPU backend is considered.
 
@@ -154,8 +162,10 @@ only: run them with `hatch run gpu:gpu-tests` (upstream e-means) or `hatch run g
 Third-party notices:
 
 - e-means is developed by Meta FAIR and ships in faiss (`faiss.contrib.e_means`) under the MIT license
-  (Copyright (c) Facebook, Inc. and its affiliates). This package depends on faiss-cpu and does not include its code.
-- emeans-rocm (optional, not a dependency) packages Meta's e-means code and is distributed under the MIT license.
+  (Copyright (c) Facebook, Inc. and its affiliates). This package does not include its code; faiss-cpu
+  is installed through emeans-core.
+- emeans-core, a required dependency by the same author, is distributed under the MIT license.
+- emeans-rocm (optional, installed only by the `[rocm]` extra) packages Meta's e-means code and is distributed under the MIT license.
 
 ## Citation
 
