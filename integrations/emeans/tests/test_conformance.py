@@ -27,8 +27,9 @@ SPDX_HEADER = [
 ]
 NAMESPACE_ROOT = INTEGRATION_ROOT / "src" / "haystack_integrations"
 # Anchored on the first character so the scan skips its own pattern literal.
-# The "++" seeding method, a value of the fitter's `init`, is allowed under its own name.
-NAMING_RE = re.compile(r"(?!k-means\+\+)k-?means", re.IGNORECASE)
+# Two names are allowed: the "++" seeding method, a value of the fitter's `init`, and "mini-batch" plus the k- name,
+# which is what e-means is. The bare name is reserved for Lloyd's algorithm.
+NAMING_RE = re.compile(r"(?<!mini-batch )(?!k-means\+\+)k-?means", re.IGNORECASE)
 
 
 def _python_files() -> Iterator[Path]:
@@ -60,15 +61,17 @@ def test_emeans_naming_rule() -> None:
                 continue
             if NAMING_RE.search(line) and "Lloyd" not in line:
                 offenders.append(f"{path}:{number}: {line.strip()}")
-    message = "e-means is not Lloyd's algorithm; only Lloyd's may be named with the k- prefix:\n"
+    message = "e-means is a mini-batch variant, not Lloyd's algorithm; only Lloyd's may have the bare k- name:\n"
     assert not offenders, message + "\n".join(offenders)
 
 
-def test_naming_rule_allows_only_the_seeding_method() -> None:
+def test_naming_rule_allows_only_the_seeding_method_and_mini_batch() -> None:
     name = "k" + "-means"
     assert NAMING_RE.search(f"fits {name} on documents")
     assert NAMING_RE.search(f"{name}++ seeding for {name}")
+    assert NAMING_RE.search(f"a mini-batch {name}, so {name}")
     assert not NAMING_RE.search(f'init="{name}++"')
+    assert not NAMING_RE.search(f"e-means is a mini-batch {name}")
 
 
 def test_public_import_paths() -> None:
