@@ -62,10 +62,10 @@ class EmeansFitter:
         k: int | None = None,
         target_cluster_size: int | None = None,
         spherical: bool = True,
-        nepochs: float = 5.0,
+        nepochs: float | None = None,
         precision: Literal["auto", "fp32", "bf16", "fp16"] = "auto",
         device: Literal["auto", "cpu", "gpu", "rocm", "cuda"] = "auto",
-        gpu_threshold: float = 1e10,
+        gpu_threshold: float = 1e7,
         seed: int = 1234,
         deterministic: bool = False,
         max_points_per_centroid: int | None = None,
@@ -80,7 +80,8 @@ class EmeansFitter:
             `k = max(1, min(round(n / target_cluster_size), n))` with `n` the number of usable documents.
         :param spherical: If `True`, cluster by cosine similarity: embeddings are L2-normalised (on a copy).
             If `False`, cluster by Euclidean distance.
-        :param nepochs: Passes over the data; fractional values are allowed.
+        :param nepochs: Passes over the data; fractional values are allowed. `None` uses the emeans-core rule: 20 passes
+            when `n * k` is at most 1e7, otherwise 5. `stats["nepochs"]` reports the passes run.
         :param precision: Number format of the nearest-centroid search on GPU. On CPU everything is FP32.
         :param device: `"auto"`, `"cpu"`, `"gpu"` (any GPU), `"rocm"` (AMD only) or `"cuda"` (deprecated alias of
             `"gpu"`). On AMD, install ROCm PyTorch, then `emeans-haystack[rocm]`.
@@ -268,7 +269,7 @@ class EmeansFitter:
             "spherical": self.spherical,
             "n_train": report["n_train"],
             "seed": self.seed,
-            "nepochs": float(self.nepochs),
+            "nepochs": report["nepochs"],
             "backend": report["backend"],
             "assignment_backend": report["assignment_backend"],
             "precision_used": report["precision_used"],

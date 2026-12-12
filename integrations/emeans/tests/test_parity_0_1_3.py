@@ -65,6 +65,11 @@ def _documents(name: str) -> list[Document]:
     ]
 
 
+def _fit_params(name: str) -> dict[str, Any]:
+    """The recorded parameters, with the 0.1.3 defaults written out where a later version changed them."""
+    return {"nepochs": 5.0, **META["configs"][name]["params"]}
+
+
 def _score_key(name: str) -> str:
     return "cluster_similarity" if META["configs"][name]["params"]["spherical"] else "cluster_distance"
 
@@ -89,9 +94,7 @@ def _same_value(actual: object, expected: object) -> bool:
 @pytest.mark.parametrize("name", CONFIGS)
 def test_fit_matches_0_1_3(name: str, tmp_path: Path) -> None:
     model_path = tmp_path / "model.npz"
-    fit_out = EmeansFitter(model_path=str(model_path), overwrite=True, **META["configs"][name]["params"]).run(
-        _documents(name)
-    )
+    fit_out = EmeansFitter(model_path=str(model_path), overwrite=True, **_fit_params(name)).run(_documents(name))
 
     with np.load(model_path, allow_pickle=False) as model:
         centroids = model["centroids"]
@@ -111,7 +114,7 @@ def test_fit_matches_0_1_3(name: str, tmp_path: Path) -> None:
 @pytest.mark.parametrize("name", CONFIGS)
 def test_clusterer_matches_0_1_3(name: str, tmp_path: Path) -> None:
     model_path = tmp_path / "model.npz"
-    EmeansFitter(model_path=str(model_path), overwrite=True, **META["configs"][name]["params"]).run(_documents(name))
+    EmeansFitter(model_path=str(model_path), overwrite=True, **_fit_params(name)).run(_documents(name))
 
     cluster_ids, scores, _ = _assign(name, model_path)
 

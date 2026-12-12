@@ -73,17 +73,19 @@ def check_threshold(name: str, value: object) -> None:
 
 def check_nepochs(value: object) -> None:
     """
-    Raise `ValueError` unless `value` is a finite real number greater than 0.
+    Raise `ValueError` unless `value` is `None` or a finite real number greater than 0.
 
     :param value: Value to check.
     """
+    if value is None:
+        return
     if (
         isinstance(value, (bool, np.bool_))
         or not isinstance(value, numbers.Real)
         or not math.isfinite(value)
         or not float(value) > 0
     ):
-        msg = f"nepochs must be a finite number greater than 0, got {value!r}"
+        msg = f"nepochs must be None or a finite number greater than 0, got {value!r}"
         raise ValueError(msg)
 
 

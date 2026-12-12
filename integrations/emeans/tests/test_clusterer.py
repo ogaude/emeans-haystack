@@ -550,6 +550,17 @@ class TestFitIfMissingDeviceInheritance:
         assert seen[-1]["device"] == "auto"
         assert seen[-1]["gpu_threshold"] == 5.0
 
+    def test_default_gpu_threshold_reaches_the_fit(
+        self, docs: list[Document], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen = self._record(monkeypatch)
+        comp = EmeansDocumentClusterer(
+            model_path=str(tmp_path / "d.npz"), device="cpu", fit_if_missing=True, fit_params={"k": 3}
+        )
+        assert comp.gpu_threshold == 1e7
+        comp.run(documents=docs)
+        assert seen[-1]["gpu_threshold"] == 1e7
+
 
 class TestDeviceNames:
     @pytest.mark.parametrize("device", ["auto", "cpu", "gpu", "rocm", "cuda"])

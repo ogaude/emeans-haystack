@@ -47,7 +47,7 @@ class EmeansDocumentClusterer:
         return_distance: bool = False,
         batch_size: int = 65536,
         device: Literal["auto", "cpu", "gpu", "rocm", "cuda"] = "auto",
-        gpu_threshold: float = 1e10,
+        gpu_threshold: float = 1e7,
         fit_if_missing: bool = False,
         fit_params: dict[str, Any] | None = None,
     ) -> None:
@@ -60,7 +60,8 @@ class EmeansDocumentClusterer:
         :param batch_size: Documents assigned per chunk. Affects memory only, not results.
         :param device: `"auto"`, `"cpu"`, `"gpu"` (any GPU), `"rocm"` (AMD GPU only) or `"cuda"`, a deprecated alias
             of `"gpu"`.
-        :param gpu_threshold: With `device="auto"`, a GPU is used only when `n * k` is at least this value.
+        :param gpu_threshold: With `device="auto"`, a GPU is used only when `n * k` is at least this value. Also applies
+            to the fit made by `fit_if_missing`, unless `fit_params` sets its own.
         :param fit_if_missing: Fit a model on this run's documents when no file exists at the model path.
         :param fit_params: Fitter parameters used when `fit_if_missing` is set, except `model_path`.
         """

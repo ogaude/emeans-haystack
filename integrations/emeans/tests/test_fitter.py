@@ -127,6 +127,48 @@ class TestInit:
             assert getattr(restored, name) == value
 
 
+class TestDefaults:
+    @staticmethod
+    def _recorded_fit(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        seen: list[dict[str, Any]] = []
+        real_fit = fitter.fit
+
+        def recording_fit(*args: Any, **kwargs: Any) -> FitOutput:
+            seen.append(kwargs)
+            return real_fit(*args, **kwargs)
+
+        monkeypatch.setattr(fitter, "fit", recording_fit)
+        return seen
+
+    def test_values(self) -> None:
+        f = EmeansFitter(model_path="m.npz", k=2)
+        assert f.nepochs is None
+        assert f.gpu_threshold == 1e7
+
+    def test_passed_to_fit(self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch) -> None:
+        seen = self._recorded_fit(monkeypatch)
+        EmeansFitter(model_path=str(tmp_path / "m.npz"), k=4, device="cpu").run(documents=make_docs(40))
+        assert seen[0]["nepochs"] is None
+        assert seen[0]["gpu_threshold"] == 1e7
+
+    def test_small_fit_runs_20_passes(self, tmp_path: Path, make_docs: MakeDocs) -> None:
+        path = str(tmp_path / "m.npz")
+        stats = EmeansFitter(model_path=path, k=4, device="cpu").run(documents=make_docs(40))["stats"]
+        meta = load_model(path).metadata
+        assert stats["nepochs"] == meta["nepochs"] == 20.0
+        assert type(stats["nepochs"]) is type(meta["nepochs"]) is float
+
+    def test_pipeline_saved_by_0_1_x_keeps_its_values(self) -> None:
+        data = EmeansFitter(model_path="m.npz", k=2, nepochs=5.0, gpu_threshold=1e10).to_dict()
+        restored = EmeansFitter.from_dict(data)
+        assert (restored.nepochs, restored.gpu_threshold) == (5.0, 1e10)
+
+    def test_none_survives_the_round_trip(self) -> None:
+        data = EmeansFitter(model_path="m.npz", k=2).to_dict()
+        assert data["init_parameters"]["nepochs"] is None
+        assert EmeansFitter.from_dict(data).nepochs is None
+
+
 class TestRunOverrides:
     def test_run_k_replaces_target_cluster_size(self, tmp_path: Path, make_docs: MakeDocs) -> None:
         f = make_fitter(tmp_path, k=None, target_cluster_size=50)
