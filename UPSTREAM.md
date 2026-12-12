@@ -37,7 +37,7 @@ dedicated check.
 | Use Hatch only; never run `python` or `pip` directly | AGENTS "Environment" | Done | every command in the CI workflow and the docs goes through `hatch run` |
 | Versioning by git tag `integrations/<name>-v<version>`; only maintainers release | AGENTS "Versioning" | Done | `tag-pattern` and `git_describe_command` in `pyproject.toml`; upstream maintainers release; the tags 0.1.0 to 0.1.3 live only in this repository (0.1.2 was the first PyPI release) |
 | Changelog is auto-generated, not edited by hand | AGENTS "Changelogs" | Todo-on-move | `integrations/emeans/CHANGELOG.md` has hand-written entries, 0.1.0 to 0.2.0; upstream generates the changelog on release, so drop or replace the hand entries in the upstream copy |
-| Target Haystack 3.x; create clients and models in `warm_up()`; keep `__init__` light | AGENTS "API Design" | Reviewer to confirm | `EmeansDocumentClusterer.warm_up()` loads the saved model; the fitter and the ranker hold no model, but a reviewer should confirm the split |
+| Target Haystack 3.x; create clients and models in `warm_up()`; keep `__init__` light | AGENTS "API Design" | Reviewer to confirm | `EmeansDocumentClusterer.warm_up()` loads the saved model; the fitter holds no model; the ranker loads one in `run()`, only when `model_path` is set and a document needs it, and keeps it; a reviewer should confirm the split |
 | Keep `to_dict()`/`from_dict()` symmetric with `__init__`; build on `default_to_dict`/`default_from_dict` | AGENTS "API Design" | Done | `to_dict`/`from_dict` on all three components; round-trip tests in `integrations/emeans/tests/` |
 | Add async APIs only for native async I/O | AGENTS "API Design" | Done | no `run_async` anywhere; the components are CPU/GPU compute, not async I/O |
 | `haystack_integrations` roots and intermediate directories are namespace-only (no `__init__.py`); re-export the public API in the concrete `__init__.py`; `py.typed` at the exposed boundary | AGENTS "Code Style", "Type System" | Done | `py.typed` in `components/preprocessors/` and `components/rankers/`; namespace layout is asserted by the conformance tests |
@@ -67,8 +67,9 @@ What rests on emeans-core: choosing the CPU or GPU backend, fitting, assigning d
 (checks and normalisation). If it stopped being maintained, the integration would stay on its last release, with no new
 faiss or PyTorch support.
 
-- The tests also patch two private functions of emeans-core (`_select.detect_environment`, `_backend._fit_gpu`), so a new
-  emeans-core release can break the tests without breaking users.
+- The tests also patch or use private parts of emeans-core (`_select.detect_environment`, `_backend._fit_gpu`,
+  `_backend.kmeans_plusplus`, `_backend._SeedingFailed`), so a new emeans-core release can break the tests without
+  breaking users.
 - The bound `<0.3` is deliberate: from emeans-core 0.3, `device="cuda"` is to mean an NVIDIA GPU only. This package maps
   its own deprecated `"cuda"` to `"gpu"` before calling emeans-core, so the bound can be raised after a check.
 
@@ -77,8 +78,8 @@ Fallback if reviewers reject the dependency:
 1. Bring back the in-package engine from tag `integrations/emeans-v0.1.3`: `_backend.py` (Apache-2.0), with `faiss-cpu`
    and `packaging` as direct dependencies again. The `[rocm]` extra then has to name emeans-rocm itself, or go.
 2. Write again in the package what 0.2.0 added on top of it: the `init` parameter with k-means++, the `nepochs=None` rule,
-   the device names `gpu` and `rocm`, the CPU fallback after a failed GPU fit, and the keys `rung`, `engine` and
-   `fallback_code`.
+   the device names `gpu` and `rocm`, the CPU fallback after a failed GPU fit or assignment, the warning when
+   `precision="auto"` does not pass its probe, and the keys `rung`, `engine` and `fallback_code`.
 
 Alternative: do not move the integration, and keep `emeans-haystack` as a standalone community package.
 

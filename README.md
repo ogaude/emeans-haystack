@@ -138,13 +138,15 @@ EmeansFitter(model_path="clusters.npz", target_cluster_size=20, init="k-means++"
   search on the GPU. On CPU everything is FP32.
 
 CPU fits always use the faiss-cpu e-means. On a GPU, `emeans-rocm` is used when it is installed and in the supported
-range (on any GPU, AMD or NVIDIA); otherwise the stock faiss e-means runs on PyTorch. If the Triton backend fails its
-start-up probe, fits run in native FP32 and a warning plus `stats["fallback_reason"]` give the probe error. If every
-GPU backend fails the probe, the stock engine is tried on the GPU in native FP32 before falling back to the CPU.
+range (on any GPU, AMD or NVIDIA); otherwise the stock faiss e-means runs on PyTorch. On AMD with emeans-rocm, if the
+Triton backend fails its start-up probe, fits run in native FP32 and a warning plus `stats["fallback_reason"]` give the
+probe error. If every emeans-rocm backend fails the probe, the stock engine is tried on the GPU in native FP32 before
+falling back to the CPU.
 
 With `device="auto"`, a GPU fit that fails, or that needs more memory than is free, starts again on the CPU. A warning
 comes first, because the CPU fit can take much longer, and `stats["fallback_code"]` is `"gpu_error"` or `"gpu_memory"`.
-With `init="k-means++"` or `"auto"`, only the first such warning in a process comes before the CPU fit; later ones follow it.
+With `init="k-means++"` or `"auto"`, this warning follows the CPU fit; emeans-core also warns before it, but up to 0.2.6
+only the first time in a process for each cause.
 The clusterer does the same when a GPU fails while assigning. To get an error instead, set `device="gpu"`.
 
 The fit statistics tell you what ran:
@@ -156,7 +158,7 @@ The fit statistics tell you what ran:
 | `engine` | The engine as emeans-core names it, for example `"faiss-cpu 1.16.1 NumpyEmeans"` |
 | `rung` | The GPU option that ran: `"rocm-triton"`, `"nvidia-auto"`, `"nvidia-triton"`, `"native"` or `"native-stock"`; `None` on the CPU |
 | `fallback_code` | Why a GPU was not used: `"no_gpu"`, `"no_gpu_backend"`, `"gpu_memory"` or `"gpu_error"`; `None` without a fallback |
-| `fallback_reason` | The same as text, or why a preferred GPU option was not used |
+| `fallback_reason` | The same as text; on a GPU run, why emeans-rocm or its Triton kernels failed the start-up probe |
 | `unused_threshold` | The revival threshold passed to the engine |
 
 Use FP32 when stable `cluster_id`s matter: FP16/BF16 objectives stay close to FP32, but at about 100k rows they change
@@ -185,14 +187,16 @@ the [emeans-rocm README](https://github.com/ogaude/e-means-rocm) reports FP32, F
   comparisons (k = 4096 and 16384). On 1M Cohere embeddings (768-d) with k = 16384, CPU e-means after 5 passes
   (objective 0.18569) beats `faiss.Kmeans` after 25 passes (0.18746). A pass costs about the same (114 vs 111 s/pass),
   so the wall time is 575 s vs 2765 s.
-- On an AMD RX 9060 XT with `emeans-rocm` 0.2.6, GPU e-means was faster than CPU e-means cold in all 16 settings. At
+- On an AMD RX 9060 XT, GPU e-means was faster than CPU e-means cold in all 16 settings (Triton with `emeans-rocm`
+  0.2.6, native with stock faiss-cpu 1.16.0; GPU times do not include loading PyTorch). At
   1M x 65536 on Cohere, FP32 against FP32: native FP32 31.1x, Triton FP32 27.5x; Triton BF16 on the GPU against FP32 on
   the CPU: 187.0x. The smallest gain is 4.1x at random 100k x 1024.
 - Lloyd's k-means wins some cells. With 5 passes, the default at these sizes, CPU e-means has the lower objective in 11 of 14 comparable
   main cells. Lloyd's k-means is better at Cohere 100k x 65536 (e-means +22.22 %), random 100k x 16384 (+7.90 %) and
   random 100k x 65536 (+36.81 %). The two 65536 cells are degenerate, with 1.5 rows per centroid.
 - Per pass, CPU e-means is not faster: scikit-learn `KMeans` is cheaper per pass at 100k.
-- Random data (Gaussian noise, no cluster structure) is used for speed only.
+- Random data (Gaussian noise, no cluster structure) is there mainly for speed, but it also counts in two of the 5 sweep
+  comparisons and 7 of the 14 comparable cells. On Cohere alone, e-means has the lower objective in 6 of 7.
 
 Every cut made for time or memory and every setting not run is listed in
 [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) (see [Cuts and choices](benchmarks/RESULTS.md#cuts-and-choices) and
@@ -272,7 +276,8 @@ hatch run lint
 
 The workflow [`.github/workflows/emeans.yml`](.github/workflows/emeans.yml) is named `Test / emeans`.
 
-- Triggers: pull requests, pushes to `main`, and a nightly schedule (`0 0 * * *`).
+- Triggers: pull requests and pushes to `main` that change the package (not its top-level `*.md` files) or the workflow,
+  a nightly schedule (`0 0 * * *`), and a manual start.
 - Matrix: a push runs Python 3.11 only; pull requests and the schedule run `["3.11", "3.15"]`.
 - Lint (`hatch run fmt-check && hatch run test:types`) runs on Python 3.11 only.
 - Unit tests run with `hatch run test:unit-cov-retry`, plus a run against the lowest direct dependency versions.
