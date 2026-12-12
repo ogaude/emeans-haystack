@@ -6,12 +6,13 @@ import os
 from typing import Any, Literal
 
 import numpy as np
-from emeans_core import fit, prepare
+from emeans_core import prepare
 from haystack import Document, component, default_from_dict, default_to_dict, logging
 
 from haystack_integrations.components.preprocessors.emeans._engine import (
     DEVICES,
     backend_hint,
+    fit_or_use_cpu,
     fit_report,
     map_device,
     resolve_precision,
@@ -35,7 +36,6 @@ _PRECISIONS = ("auto", "fp32", "bf16", "fp16")
 _INITS = ("auto", "k-means++", "sample")
 _MIN_USABLE_DOCUMENTS = 2
 _EMPTY_CENTROID_NORM = 0.5
-_FIT_FALLBACKS = ("gpu_memory", "gpu_error")  # CPU fallbacks decided during the fit, after the backend was selected
 
 
 @component
@@ -86,7 +86,8 @@ class EmeansFitter:
             when `n * k` is at most 1e7, otherwise 5. `stats["nepochs"]` reports the passes run.
         :param precision: Number format of the nearest-centroid search on GPU. On CPU everything is FP32.
         :param device: `"auto"`, `"cpu"`, `"gpu"` (any GPU), `"rocm"` (AMD only) or `"cuda"` (deprecated alias of
-            `"gpu"`). On AMD, install ROCm PyTorch, then `emeans-haystack[rocm]`.
+            `"gpu"`). On AMD, install ROCm PyTorch, then `emeans-haystack[rocm]`. With `"auto"`, a GPU fit that fails or
+            needs more memory than is free is logged as a warning and starts again on the CPU; the GPU values raise.
         :param gpu_threshold: With `device="auto"`, a GPU is used only when `n * k` is at least this value.
         :param seed: Seeds starting centroids, shuffling and cluster revival.
         :param deterministic: On GPU, request deterministic algorithms during training. No effect on CPU. On
@@ -233,7 +234,11 @@ class EmeansFitter:
         precision, precision_warning = resolve_precision(backend, self.precision, spherical=self.spherical)
         if precision_warning:
             logger.warning("{warning}", warning=precision_warning)
-        out = fit(
+        # The fitter needs only the centroids. Labels from the last training pass save a full assignment pass;
+        # emeans-core can give them only when that pass covers every row.
+        subsampled = self.max_points_per_centroid is not None and n_usable > self.max_points_per_centroid * n_clusters
+        covers_all_rows = not subsampled and (self.nepochs is None or self.nepochs >= 1)
+        out = fit_or_use_cpu(
             x,
             n_clusters,
             spherical=self.spherical,
@@ -246,11 +251,9 @@ class EmeansFitter:
             init=self.init,
             max_points_per_centroid=self.max_points_per_centroid,
             backend=backend,
+            labels="train" if covers_all_rows else "fp32",
         )
         report = fit_report(out)
-        if report["fallback_code"] in _FIT_FALLBACKS:
-            # emeans-core logs these once per process only, so the first one in a process appears twice.
-            logger.warning("{reason}", reason=report["fallback_reason"])
         # The GPU engine does not check its data for NaN or infinity, and NaN passes every norm comparison below.
         # Check finiteness first, on every backend, so the fitter never writes a model its own loader refuses.
         finite_rows = np.isfinite(out.centroids).all(axis=1)

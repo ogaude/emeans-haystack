@@ -168,7 +168,7 @@ All numbers fetched 2026-11-26.
   faiss-cpu e-means engine (on AMD in native FP32, `stats["backend"]` `"gpu-pytorch"`), a warning (once per process)
   names the installed version and the range, and `stats["emeans_source"]` is `"faiss-cpu <version>"`. A source checkout
   of emeans-rocm on the path (not the installed wheel) has no checkable version and is used as is.
-- **Dependencies.** `haystack-ai>=3.5`, `emeans-core>=0.2,<0.3` (brings `faiss-cpu>=1.16.0`), `numpy>=2.0`.
+- **Dependencies.** `haystack-ai>=3.5`, `emeans-core>=0.2.2,<0.3` (brings `faiss-cpu>=1.16.0`), `numpy>=2.0`.
 - **Non-goals.** No query-time clustering, no `run_async`, no CLI, no own configuration file or environment
   variables.
 - **Benchmarks.** The claim is fewer passes, not speed: e-means needs fewer passes than Lloyd's k-means to reach the

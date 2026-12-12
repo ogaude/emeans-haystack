@@ -54,13 +54,14 @@ class FakeGpuBackend:
     name = "fake-rung"
     kind = "gpu"
 
-    def __init__(self, supported: tuple[str, ...]) -> None:
+    def __init__(self, supported: tuple[str, ...], listed: tuple[str, ...] | None = None) -> None:
         self._supported = supported
+        self._listed = supported if listed is None else listed
         self.calls: list[dict[str, Any]] = []
 
     def supported_precisions(self, **kwargs: Any) -> tuple[str, ...]:
         self.calls.append(kwargs)
-        return self._supported
+        return self._supported if kwargs["probe"] else self._listed
 
 
 def _info(**overrides: Any) -> dict[str, Any]:
@@ -262,6 +263,16 @@ class TestResolvePrecision:
         precision, message = _engine.resolve_precision(fake, "fp16", spherical=True)
         assert precision == "fp32"
         assert message == "precision 'fp16' is not supported on the fake-rung backend; using fp32"
+
+    @pytest.mark.parametrize(("requested", "wanted"), [("auto", "bf16"), ("bf16", "bf16"), ("fp16", "fp16")])
+    def test_listed_precision_whose_probe_did_not_pass_is_always_reported(self, requested: str, wanted: str) -> None:
+        fake = FakeGpuBackend(("fp32",), listed=("fp32", "bf16", "fp16"))
+        precision, message = _engine.resolve_precision(fake, requested, spherical=True)
+        assert precision == "fp32"
+        assert message is not None
+        assert f"'{wanted}' did not pass its probe" in message
+        assert "out of memory" in message
+        assert "not supported" not in message
 
     def test_probe_dropped_fp32(self) -> None:
         assert _engine.resolve_precision(FakeGpuBackend(("bf16",)), "auto", spherical=True) == ("bf16", None)

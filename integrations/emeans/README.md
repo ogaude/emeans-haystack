@@ -14,7 +14,7 @@
 pip install emeans-haystack            # CPU: brings haystack-ai, emeans-core, faiss-cpu and numpy
 ```
 
-Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `emeans-core>=0.2,<0.3`, `numpy>=2.0`. emeans-core brings
+Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `emeans-core>=0.2.2,<0.3`, `numpy>=2.0`. emeans-core brings
 `faiss-cpu>=1.16.0`, the first release that contains `faiss.contrib.e_means`.
 
 **GPU, NVIDIA:**
@@ -45,6 +45,10 @@ stock faiss-cpu e-means engine is tried on the GPU in native FP32 before falling
 `stats["fallback_reason"]` name the backends that failed. CPU fits always use the faiss-cpu e-means. The fitter's
 `stats["emeans_source"]` names the package and version that ran, for example `"emeans-rocm 0.2.16"` or
 `"faiss-cpu 1.16.0"`, and `stats["backend"]` which backend ran.
+
+With `device="auto"`, a GPU fit that fails, or that needs more memory than is free, starts again on the CPU. A warning
+comes first, because the CPU fit can take much longer, and `stats["fallback_code"]` is `"gpu_error"` or `"gpu_memory"`.
+The clusterer does the same when a GPU fails while assigning. To get an error instead, set `device="gpu"`.
 
 The package passes `unused_threshold=0.1` (`0.0` when d <= 2) to every e-means engine, so it keeps mass-based
 revival of unused clusters, the rule of stock faiss and emeans-rocm 0.2.5, also on emeans-rocm 0.2.6, whose default is

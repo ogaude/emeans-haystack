@@ -8,11 +8,13 @@ Haystack-side helpers around emeans-core: device names, backend selection warnin
 This module imports neither torch nor faiss; `emeans_core` itself loads them lazily.
 """
 
+import dataclasses
 import sys
 import warnings
 from typing import Any
 
-from emeans_core import Backend, EnvInfo, FitOutput, GpuRung, backend_info, default_rungs
+import numpy as np
+from emeans_core import Backend, EnvInfo, FitOutput, GpuMemoryError, GpuRung, backend_info, default_rungs, fit
 from emeans_core import select_backend as core_select_backend
 from haystack import logging
 
@@ -136,8 +138,11 @@ def resolve_precision(backend: Any, requested: str, *, spherical: bool) -> tuple
 
     Any precision but fp32 is checked with emeans-core's probe, a small training run cached per process: without it
     the answer can be a static table that lists precisions the GPU cannot run. `"auto"` picks bf16 when the probe
-    passes, otherwise fp32 without a warning. An explicit precision that does not pass falls back to fp32 on the same
-    backend and returns a warning text for the caller to log.
+    passes, otherwise fp32. An explicit precision that does not pass falls back to fp32 on the same backend.
+
+    The warning text says whether the backend lacks the precision or lists it and the probe did not pass; emeans-core
+    does not tell a probe that ran out of GPU memory from one that failed. Only `"auto"` on a backend that lacks bf16
+    gives no warning.
 
     :param backend: The `emeans_core.Backend` chosen for the fit.
     :param requested: `"auto"`, `"fp32"`, `"bf16"` or `"fp16"`.
@@ -150,9 +155,61 @@ def resolve_precision(backend: Any, requested: str, *, spherical: bool) -> tuple
     wanted = "bf16" if requested == "auto" else requested
     if wanted in supported:
         return wanted, None
+    if wanted in backend.supported_precisions(spherical=spherical, probe=False):
+        return "fp32", (
+            f"precision '{wanted}' did not pass its probe on the {backend.name} backend: the GPU may be out of memory "
+            "or unable to run it; using fp32"
+        )
     if requested == "auto":
         return "fp32", None
     return "fp32", f"precision '{requested}' is not supported on the {backend.name} backend; using fp32"
+
+
+def fit_or_use_cpu(x: np.ndarray, k: int, *, backend: Backend, precision: str, device: str, **kwargs: Any) -> FitOutput:
+    """
+    Run `emeans_core.fit`; with `device="auto"`, warn and train on the CPU when the GPU fit cannot run or fails.
+
+    emeans-core has the same fallback, but logs it once per process, so a later CPU fit could run for a long time
+    before the user learns of it. Here the warning comes before every such CPU fit.
+
+    :param x: Prepared embeddings.
+    :param k: Number of clusters.
+    :param backend: The backend chosen by `select_backend`.
+    :param precision: The precision from `resolve_precision`.
+    :param device: A device name of emeans-core, from `map_device`.
+    :param kwargs: Other arguments of `emeans_core.fit`.
+    :returns: The fit; after a fallback its info has `fallback_code` (`"gpu_memory"` or `"gpu_error"`) and
+        `fallback_reason`.
+    """
+    if device != "auto" or backend.kind != "gpu":
+        return fit(x, k, backend=backend, precision=precision, device=device, **kwargs)
+    estimate: int | None = None
+    try:
+        return fit(
+            x,
+            k,
+            backend=backend,
+            precision=precision,
+            device=device,
+            cpu_fallback=False,
+            gpu_memory_strict=True,
+            **kwargs,
+        )
+    except GpuMemoryError as error:
+        estimate = error.estimate_bytes
+        code = "gpu_memory"
+        reason = (
+            f"The GPU fit needs about {estimate / 2**30:.1f} GiB of GPU memory and {error.limit_bytes / 2**30:.1f} GiB "
+            "are free; used the CPU"
+        )
+    except Exception as error:
+        code = "gpu_error"
+        reason = f"GPU e-means failed on rung '{backend.name}' ({type(error).__name__}: {error}); used the CPU"
+    # Outside the except blocks: the exception, which can hold GPU tensors, is gone before the CPU fit starts.
+    logger.warning("{reason}. The CPU fit starts now and can take much longer.", reason=reason)
+    out = fit(x, k, backend=Backend("cpu", "cpu"), precision="fp32", device="cpu", **kwargs)
+    info = {**out.info, "fallback_code": code, "fallback_reason": reason, "memory_estimate_bytes": estimate}
+    return dataclasses.replace(out, info=info)
 
 
 def source_label(engine: str, faiss_version: str | None) -> str:

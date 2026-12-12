@@ -30,7 +30,7 @@ pip install emeans-haystack                  # CPU: brings haystack-ai, emeans-c
 
 For development, install from a clone instead: `pip install ./integrations/emeans`.
 
-Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `emeans-core>=0.2,<0.3`, `numpy>=2.0`. emeans-core brings
+Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `emeans-core>=0.2.2,<0.3`, `numpy>=2.0`. emeans-core brings
 `faiss-cpu>=1.16.0`, the first release that contains `faiss.contrib.e_means`.
 
 **GPU, NVIDIA:**
@@ -137,6 +137,10 @@ CPU fits always use the faiss-cpu e-means. On a GPU, `emeans-rocm` is used when 
 range (on any GPU, AMD or NVIDIA); otherwise the stock faiss e-means runs on PyTorch. If the Triton backend fails its
 start-up probe, fits run in native FP32 and a warning plus `stats["fallback_reason"]` give the probe error. If every
 GPU backend fails the probe, the stock engine is tried on the GPU in native FP32 before falling back to the CPU.
+
+With `device="auto"`, a GPU fit that fails, or that needs more memory than is free, starts again on the CPU. A warning
+comes first, because the CPU fit can take much longer, and `stats["fallback_code"]` is `"gpu_error"` or `"gpu_memory"`.
+The clusterer does the same when a GPU fails while assigning. To get an error instead, set `device="gpu"`.
 
 The fit statistics tell you what ran: `stats["backend"]`, `stats["emeans_source"]` (package and version, for example
 `"faiss-cpu 1.16.0"`), `stats["fallback_reason"]` and `stats["unused_threshold"]`.

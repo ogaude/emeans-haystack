@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import Any, Literal
 
 import numpy as np
-from emeans_core import l2_normalize, make_assigner
+from emeans_core import Backend, l2_normalize, make_assigner
 from haystack import Document, component, default_from_dict, default_to_dict, logging
 
 from haystack_integrations.components.preprocessors.emeans._engine import DEVICES, map_device, select_backend
@@ -59,7 +59,8 @@ class EmeansDocumentClusterer:
             to the assigned centroid.
         :param batch_size: Documents assigned per chunk. Affects memory only, not results.
         :param device: `"auto"`, `"cpu"`, `"gpu"` (any GPU), `"rocm"` (AMD GPU only) or `"cuda"`, a deprecated alias
-            of `"gpu"`.
+            of `"gpu"`. With `"auto"`, a GPU error while assigning is logged as a warning and the assignment runs on the
+            CPU; the GPU values raise.
         :param gpu_threshold: With `device="auto"`, a GPU is used only when `n * k` is at least this value. Also applies
             to the fit made by `fit_if_missing`, unless `fit_params` sets its own.
         :param fit_if_missing: Fit a model on this run's documents when no file exists at the model path.
@@ -151,6 +152,29 @@ class EmeansDocumentClusterer:
         self._assigner_cache = (model, backend.name, assigner)
         return assigner
 
+    def _assign(
+        self, model: EmeansModel, backend: Backend, x: np.ndarray, *, cpu_allowed: bool
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Assign all rows of `x`; when a GPU fails and `cpu_allowed`, log a warning and assign them on the CPU."""
+        try:
+            return self._assign_batches(model, backend, x)
+        except Exception as error:
+            if not cpu_allowed or backend.kind != "gpu":
+                raise
+            self._assigner_cache = None  # it holds the centroids on the GPU
+            reason = f"{type(error).__name__}: {error}"
+        # Outside the except block: the exception, which can hold GPU tensors, is gone before the CPU run.
+        logger.warning(
+            "GPU assignment failed on rung '{rung}' ({reason}); using the CPU", rung=backend.name, reason=reason
+        )
+        return self._assign_batches(model, Backend("cpu", "cpu"), x)
+
+    def _assign_batches(self, model: EmeansModel, backend: Backend, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Assign `x` in chunks of `batch_size` rows and return all scores and labels."""
+        assigner = self._assigner(model, backend)
+        parts = [assigner.assign(x[lo : lo + self.batch_size]) for lo in range(0, len(x), self.batch_size)]
+        return np.concatenate([scores for scores, _ in parts]), np.concatenate([labels for _, labels in parts])
+
     def _auto_fit(self, path: str, documents: list[Document]) -> bool:
         """
         Fit and save a model on `documents`.
@@ -220,19 +244,16 @@ class EmeansDocumentClusterer:
         if model.spherical:
             x = l2_normalize(x, dtype=np.float64, ids=[documents[p].id for p in positions])
 
-        assigner = self._assigner(model, backend)
+        scores, labels = self._assign(model, backend, x, cpu_allowed=core_device == "auto")
         metas: dict[int, dict[str, Any]] = {}
-        for lo in range(0, len(positions), self.batch_size):
-            scores, labels = assigner.assign(x[lo : lo + self.batch_size])
-            for offset, (score, label) in enumerate(zip(scores, labels, strict=True)):
-                doc = documents[positions[lo + offset]]
-                meta = {**doc.meta, "cluster_id": int(label)}
-                if self.return_distance:
-                    if model.spherical:
-                        meta["cluster_similarity"] = float(np.clip(score, -1.0, 1.0))
-                    else:
-                        meta["cluster_distance"] = float(max(score, 0.0))
-                metas[positions[lo + offset]] = meta
+        for position, score, label in zip(positions, scores, labels, strict=True):
+            meta = {**documents[position].meta, "cluster_id": int(label)}
+            if self.return_distance:
+                if model.spherical:
+                    meta["cluster_similarity"] = float(np.clip(score, -1.0, 1.0))
+                else:
+                    meta["cluster_distance"] = float(max(score, 0.0))
+            metas[position] = meta
 
         out = [replace(doc, meta=metas[i]) if i in metas else doc for i, doc in enumerate(documents)]
         return {"documents": out}

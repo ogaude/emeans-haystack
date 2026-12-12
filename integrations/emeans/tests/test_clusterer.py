@@ -585,6 +585,63 @@ class TestDeviceNames:
             EmeansDocumentClusterer(device="tpu")  # type: ignore[arg-type]
 
 
+class TestGpuAssignmentFallback:
+    @staticmethod
+    def _gpu_assigner_raises(monkeypatch: pytest.MonkeyPatch, after: int) -> None:
+        """Select a fake GPU whose assigner works for `after` chunks and then raises."""
+        real = clusterer_module.make_assigner
+
+        class _Failing:
+            calls = 0
+
+            def __init__(self, inner: Any) -> None:
+                self._inner = inner
+
+            def assign(self, x: np.ndarray) -> Any:
+                if self.calls >= after:
+                    msg = "out of GPU memory"
+                    raise RuntimeError(msg)
+                self.calls += 1
+                return self._inner.assign(x)
+
+        def fake(centroids: np.ndarray, *, spherical: bool, backend: Any) -> Any:
+            inner = real(centroids, spherical=spherical)
+            return _Failing(inner) if backend.kind == "gpu" else inner
+
+        monkeypatch.setattr(clusterer_module, "select_backend", lambda **_kw: Backend("rocm-triton", "Fake", "triton"))
+        monkeypatch.setattr(clusterer_module, "make_assigner", fake)
+
+    @pytest.mark.parametrize("after", [0, 1])
+    def test_auto_assigns_all_rows_on_the_cpu(
+        self,
+        docs: list[Document],
+        spherical_model: str,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        after: int,
+    ) -> None:
+        expected = EmeansDocumentClusterer(model_path=spherical_model, device="cpu", return_distance=True).run(
+            documents=docs
+        )["documents"]
+        self._gpu_assigner_raises(monkeypatch, after)
+        comp = EmeansDocumentClusterer(model_path=spherical_model, batch_size=7, return_distance=True)
+        for _ in range(2):  # the GPU is tried again on the next run
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                out = comp.run(documents=docs)["documents"]
+            assert [d.meta["cluster_id"] for d in out] == [d.meta["cluster_id"] for d in expected]
+            (warning,) = [r for r in caplog.records if r.levelname == "WARNING"]
+            assert "out of GPU memory" in warning.getMessage()
+            assert "using the CPU" in warning.getMessage()
+
+    def test_explicit_gpu_raises(
+        self, docs: list[Document], spherical_model: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._gpu_assigner_raises(monkeypatch, 0)
+        with pytest.raises(RuntimeError, match="out of GPU memory"):
+            EmeansDocumentClusterer(model_path=spherical_model, device="gpu").run(documents=docs)
+
+
 class TestFitIfMissingWarnsOnce:
     @staticmethod
     def _broken_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
