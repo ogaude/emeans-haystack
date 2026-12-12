@@ -33,7 +33,7 @@ STATIC_CUTS: tuple[tuple[str, str, str], ...] = (
         "CPU timings at 10 threads; CPU s/pass would likely be somewhat lower with all cores",
     ),
     (
-        "GPU cells ran with the default 10 host threads",
+        "GPU cells ran with the default 10 host threads; at the small sizes of the defaults section with 8",
         "the GPU does the work; host threads only feed it",
         "nothing measured here; CPU and GPU thread counts differ, so GPU-vs-CPU ratios are host-specific",
     ),
@@ -48,8 +48,8 @@ STATIC_CUTS: tuple[tuple[str, str, str], ...] = (
             "dropped and rerun on 2026-11-26 on a quiet machine, the drop logged with the dropped lines kept"
         ),
         (
-            "concurrent jobs on the machine (agent sessions, an image-model probe, a container that pushed the machine "
-            "into swap) had inflated their per-pass times"
+            "concurrent jobs on the machine (development work, an image-model probe, a container that pushed the "
+            "machine into swap) had inflated their per-pass times"
         ),
         "the first, slower timings of those cell-seeds; they are kept locally, not published",
     ),
@@ -110,13 +110,16 @@ KEPT_SLOW: tuple[tuple[str, str, str], ...] = (
 )
 
 GPU_ENGINE_NOTE = (
-    "The Triton rows (`emeans-gpu-triton-fp32`, `emeans-gpu-triton-bf16`) and the precision study ran on "
-    "`emeans-rocm` 0.2.6 from PyPI on 2026-11-27, with `unused_threshold=0.1` passed explicitly (mass-based "
-    "revival, the default of 0.2.5 and of stock faiss; the own default of 0.2.6 is cost-based revival and is not "
-    "used here). The native rows (`emeans-gpu-native-fp32`) ran on 2026-11-22 on the stock e-means engine of "
-    "faiss-cpu 1.16.0 through plain PyTorch (recorded as `faiss-cpu`; the records' faiss version is 1.16.0) and "
-    "were not rerun. The 0.2.5 records are kept in `results/speed-emeans-rocm-0.2.5.jsonl` and "
-    "`results/precision-emeans-rocm-0.2.5.jsonl` and are compared with the 0.2.6 records below."
+    "In the main tables and the pass sweep, the Triton rows (`emeans-gpu-triton-fp32`, `emeans-gpu-triton-bf16`) ran "
+    "on `emeans-rocm` 0.2.6 from PyPI on 2026-11-27, and so did the precision study, with `unused_threshold=0.1` "
+    "passed explicitly (mass-based, the default of 0.2.5 and of stock faiss 1.16.0; the default of 0.2.6 itself is "
+    "cost-based revival and is not used here). The native rows (`emeans-gpu-native-fp32`) ran on 2026-11-22 on the "
+    "stock e-means engine of faiss-cpu 1.16.0 through plain PyTorch (recorded as `faiss-cpu`). These records are kept "
+    "in `results/speed-emeans-rocm-0.2.6.jsonl` (Triton) and `results/speed-pre-emeans-core.jsonl` (native GPU and "
+    "CPU). The current versions, `emeans-rocm` 0.2.16 and faiss-cpu 1.16.1 through emeans-core 0.2.6, are in the spot "
+    "check and in the defaults section; the precision study was not rerun on them. The 0.2.5 records are kept in "
+    "`results/speed-emeans-rocm-0.2.5.jsonl` and `results/precision-emeans-rocm-0.2.5.jsonl` and are compared with the "
+    "0.2.6 records below."
 )
 
 FORK_NOTE = (
@@ -192,18 +195,80 @@ VERSION_TIME_NOTE = (
     "here; speed is not the claim of this page."
 )
 
-# The existing sizes were not rerun on emeans-core (owner, 2026-12-09); this is the check that replaced the rerun.
-CPU_SPOT_CHECK_NOTE = (
-    "CPU engine check: the existing sizes were not measured again on emeans-core 0.2.6. Instead, the eight Cohere "
-    "main cells ran once with seed 0 and the shared start, and were compared with the archived records "
-    "(`speed-pre-emeans-core.jsonl`: Haystack's own backend, faiss-cpu 1.16.0). The objectives are within "
-    "-0.26 % to +0.01 % of the archive, except at 100000 x 65536 (-1.3 %, lower is better); fit times are "
-    "x0.69 to x1.04 of the archived ones. The 100000 x 65536 gap comes from faiss-cpu 1.16.1, which places "
-    "revived centroids differently: a direct faiss run with the same start and the same explicit "
-    "`unused_threshold=0.1` that emeans-core passes gives the same objective. That cell has about 1.5 rows per "
-    "centroid, where revival matters most. faiss-cpu 1.16.1 also added a cost-based revival rule as its default "
-    "(`unused_threshold=None`), which emeans-core 0.2.6 does not use; on that cell it gave a 5 % lower objective "
-    "in the same time. It was not measured elsewhere, and none of the figures on this page use it."
+# The spot check: the existing sizes were not rerun in full on emeans-core (owner, 2026-12-09). The main tables keep the
+# published records and the rerun cells are shown beside them (owner, 2026-12-12).
+PUBLISHED_VERSIONS_NOTE = (
+    "- Versions: the e-means figures of this headline, of the main tables and of the pass sweep were measured in "
+    "November 2026, before the package moved to emeans-core. A spot check on the current versions (below) covers main "
+    "cells only, not the pass sweep."
+)
+
+SPOT_CHECK_NOTE = (
+    "Between the two runs the package moved from its own e-means backend to emeans-core, faiss-cpu went from 1.16.0 to "
+    "1.16.1 and `emeans-rocm` from 0.2.6 to 0.2.16. A difference on the GPU can therefore come from the new "
+    "`emeans-rocm` version as well as from the move to emeans-core; the table does not separate them. The lower "
+    "objective at 100000 x 65536 on the CPU comes from faiss-cpu 1.16.1, which places revived centroids differently: a "
+    "direct faiss run with the same start and the same `unused_threshold=0.1` gives the same objective as the rerun. "
+    "That cell has about 1.5 rows per centroid, where revival matters most. The CPU times are mostly shorter than the "
+    "published ones, most at k = 1024; the cause was not looked into."
+)
+
+NATIVE_SLOWDOWN_NOTE = (
+    "Native FP32 is slower on the current versions, most at small k. The cause is faiss-cpu 1.16.1, not emeans-core: "
+    "direct faiss calls without emeans-core show it too (warm, 1.16.0 -> 1.16.1: 0.27 -> 0.45 s at 100000 x 1024, "
+    "2.45 -> 4.28 s at 1000000 x 1024, 5.74 -> 7.67 s at 1000000 x 4096). faiss 1.16.1 keeps statistics for placing "
+    "revived centroids, which costs a second accumulation per batch on the plain PyTorch path; with that tracking "
+    "switched off, 1.16.1 was as fast as 1.16.0 (1000000 x 1024 and x 16384). In return the objective was 0.05 % and "
+    "0.10 % lower at those two sizes (one seed). The Triton kernels do this in one step and did not slow down the "
+    "same way."
+)
+
+REVIVAL_NOTE = (
+    "Revival rule: emeans-core 0.2.6 passes `unused_threshold=0.1` (mass-based revival), and every e-means figure on "
+    "this page was made with mass-based revival. faiss-cpu 1.16.1 also added a cost-based revival rule as its "
+    "default (`unused_threshold=None`). Over 67 CPU pairs with the same starts (`results/threshold-check.jsonl`, faiss "
+    "called directly, up to 3 seeds, 5 and 20 passes) it gave no consistent gain: the objective "
+    "was 0.6 to 0.9 % lower at Cohere 100000 x 4096, but 0.6 % "
+    "higher at Cohere 100000 x 16384 and 0.2 to 0.8 % higher at 10000 x 1000 (both data sets). The exception is Cohere "
+    "100000 x 65536, where it was 5.8 to 6.1 % lower in about the same time. No other size that close to one row per "
+    "centroid was measured. The package keeps 0.1 (owner, 2026-12-12)."
+)
+
+SPOT_CHECK_CUTS: tuple[tuple[str, str, str], ...] = (
+    (
+        (
+            "The main grid and the pass sweep were not rerun on emeans-core 0.2.6, faiss-cpu 1.16.1 and emeans-rocm "
+            "0.2.16; a spot check of 8 Cohere main cells with one seed replaces the rerun (owner, 2026-12-09)"
+        ),
+        "a full e-means rerun costs many hours of CPU time on a shared personal machine",
+        (
+            "on the current versions: passes to the same objective, random data at the existing sizes and the spread "
+            "over seeds; the headline rests on the November 2026 records"
+        ),
+    ),
+    (
+        "The Lloyd baselines were not rerun; they ran on faiss-cpu 1.16.0, the spot check on 1.16.1",
+        "cost, and the change under test is the e-means engine",
+        "any change of `faiss.Kmeans` between 1.16.0 and 1.16.1",
+    ),
+    (
+        "Imports stay inside the timer at the existing sizes and are outside it at the small sizes",
+        "the Lloyd baselines were timed with their imports and were not rerun",
+        "cold times of the two parts cannot be compared with each other",
+    ),
+    (
+        (
+            "82 CPU records of the defaults grid were dropped and run again on 2026-12-11: other jobs on the machine "
+            "had made them about 2.5 times slower"
+        ),
+        "the timings described the load, not the method",
+        "the first, slower timings; they are kept locally, not published",
+    ),
+    (
+        "Revival with `unused_threshold=None` was checked on the CPU only, with one size near one row per centroid",
+        "the package does not use it; the owner chose not to measure more sizes (2026-12-12)",
+        "how it behaves on the GPU and at other sizes with few rows per centroid",
+    ),
 )
 
 # The owner's decision on the defaults; rendered at the top of the defaults section when not empty.

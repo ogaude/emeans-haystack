@@ -268,7 +268,8 @@ def _main_group(
             for g in present
             if g in GPU_METHODS
         ]
-    out += [_seed_line(group, (m, None), index, labels, seeds, extra) for m in present]
+    if len(seeds) > 1:
+        out += [_seed_line(group, (m, None), index, labels, seeds, extra) for m in present]
     return out
 
 
@@ -284,6 +285,7 @@ def compute(
     defaults_seeds: Sequence[int] = DEFAULTS_SEEDS,
     main_sizes: Sequence[tuple[int, int]] = MAIN_SIZES,
     main_seeds: Sequence[int] = SEEDS,
+    main_datasets: Sequence[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """
     Compute every ARI comparison the records allow.
@@ -297,7 +299,8 @@ def compute(
     :param defaults_sizes: `(n, k)` pairs of the defaults grid.
     :param defaults_seeds: Seeds of the defaults grid.
     :param main_sizes: `(n, k)` pairs of the main grid.
-    :param main_seeds: Seeds of the main grid.
+    :param main_seeds: Seeds of the main grid; with one seed there is no ARI between seeds.
+    :param main_datasets: Data sets of the main grid, when it covers fewer than `datasets`.
     :returns: The lines to write and the methods left out because not all their cells have a record.
     :raises SystemExit: With code 2 for records of another engine version, a missing or wrong label file, or no record.
     """
@@ -310,6 +313,7 @@ def compute(
     small_index = _index(selected, "defaults")
     main_index = _index(selected, "main")
     absent: list[str] = []
+    main_data = datasets if main_datasets is None else main_datasets
     small_present = []
     main_present = []
     for m in EMEANS_METHODS:
@@ -317,7 +321,7 @@ def compute(
             small_present.append(m)
         else:
             absent.append(f"{m} (defaults grid)")
-        cells = _main_cells(m, datasets, main_sizes, main_seeds)
+        cells = _main_cells(m, main_data, main_sizes, main_seeds)
         if _present(main_index, cells):
             main_present.append(m)
         else:
@@ -327,7 +331,7 @@ def compute(
         for n, k in defaults_sizes:
             lines += _small_group((data, n, k), small_present, small_index, labels, defaults_seeds, extra)
             labels.clear()
-        for n, k in main_sizes:
+        for n, k in main_sizes if data in main_data else ():
             lines += _main_group((data, n, k), main_present, main_index, labels, main_seeds, extra)
             labels.clear()
     return lines, absent
@@ -369,6 +373,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--speed", default="results/speed.jsonl")
     parser.add_argument("--labels", default="scratch/labels", help="folder of the label files saved by the scorer")
     parser.add_argument("--out", default="results/defaults-ari.jsonl")
+    parser.add_argument("--main-data", nargs="+", default=None, help="data sets of the main grid (default: all)")
+    parser.add_argument("--main-seeds", nargs="+", type=int, default=None, help="seeds of the main grid (default: all)")
     parser.add_argument("--require-all", action="store_true", help="exit with 2 when a method is left out")
     args = parser.parse_args(argv)
     paths = {name: _resolve(getattr(args, name)) for name in ("defaults", "speed")}
@@ -384,7 +390,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         defaults_sizes=DEFAULTS_SIZES,
         defaults_seeds=DEFAULTS_SEEDS,
         main_sizes=MAIN_SIZES,
-        main_seeds=SEEDS,
+        main_seeds=args.main_seeds or SEEDS,
+        main_datasets=args.main_data,
     )
     out = _resolve(args.out)
     _write(out, lines)

@@ -130,7 +130,7 @@ def test_0_2_6_runs_stayed_outside_the_23_to_07_quiet_hours() -> None:
             assert 7 <= hour < 23, f"{stamp.isoformat()} falls in quiet hours ({zone})"
 
 
-def test_speed_jsonl_holds_only_lloyd_records_and_every_emeans_record_names_its_core() -> None:
+def test_speed_jsonl_holds_the_lloyd_records_and_every_emeans_record_names_its_core() -> None:
     rows = _load("speed.jsonl")
     lloyd = [r for r in rows if r["method"] in ("faiss-lloyd", "sklearn-lloyd")]
     assert len(lloyd) == 294
@@ -221,3 +221,39 @@ def test_emeans_core_records_have_one_package_version_per_env() -> None:
         versions.setdefault(r["env"], set()).add(r["versions"]["emeans_haystack"])
     assert set(versions) == {"bench-cpu", "bench-gpu", "bench-gpu-fork"}
     assert all(len(v) == 1 for v in versions.values()), versions
+
+
+def test_ari_file_covers_the_four_methods_and_the_spot_check() -> None:
+    rows = _load("defaults-ari.jsonl")
+    small = [r for r in rows if (r["n"], r["k"]) in DEFAULTS_SIZES]
+    seeds = [r for r in small if r["comparison"] == "seeds"]
+    assert {r["method_a"] for r in seeds} == set(DEFAULTS_DONE)
+    assert len(seeds) == 4 * 4 * 4 * 2  # methods x settings x sizes x data sets
+    assert {len(r["ari"]) for r in seeds} == {45}  # pairs of 10 seeds
+    assert {len(r["ari"]) for r in small if r["comparison"] != "seeds"} == {10}
+    # the existing sizes have one seed: CPU against each GPU method, no ARI between seeds
+    main = [r for r in rows if (r["n"], r["k"]) not in DEFAULTS_SIZES]
+    assert len(main) == 8 * 3
+    assert {(r["data"], r["method_a"], tuple(r["seeds"])) for r in main} == {("cohere", "emeans-cpu", (0,))}
+    assert {r["method_b"] for r in main} == set(GPU_ORIGIN)
+
+
+def test_threshold_check_supports_the_ranges_the_notes_quote() -> None:
+    rows = _load("threshold-check.jsonl")
+    assert len(rows) == 134
+    assert {r["faiss"] for r in rows} == {"1.16.1"}
+    cells: dict[tuple[Any, ...], dict[Any, float]] = {}
+    for r in rows:
+        cell = (r["data"], r["n"], r["k"], r["passes"], r["seed"])
+        cells.setdefault(cell, {})[r["unused_threshold"]] = r["objective"]
+    assert len(cells) == 67
+    assert all(set(v) == {0.1, None} for v in cells.values())
+
+    def span(data: set[str], n: int, k: int) -> tuple[float, float]:
+        found = [(v[None] / v[0.1] - 1) * 100 for c, v in cells.items() if c[0] in data and c[1:3] == (n, k)]
+        return round(min(found), 1), round(max(found), 1)
+
+    assert span({"cohere"}, 100_000, 4096) == (-0.9, -0.6)
+    assert span({"cohere"}, 100_000, 16384) == (0.6, 0.6)
+    assert span({"cohere", "random"}, 10_000, 1000) == (0.2, 0.8)
+    assert span({"cohere"}, 100_000, 65536) == (-6.1, -5.8)

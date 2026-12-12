@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import defaults_report
 import report_notes as notes
+import spot_check
 from data import COHERE_SUBSET_ROWS_SHA256, COHERE_SUBSET_SEED, PROVENANCE_KEYS
 from methods import METHODS
 from precision import KS as PRECISION_KS
@@ -27,6 +28,9 @@ from report_util import ABOVE_1E10, _num, _nxk, _span, _table, load_records
 from run_grid import DEFAULT_CAP_MIN, METHOD_NS, NS, SEEDS, SWEEP_CELLS, SWEEP_PASSES, WARM_MAX_S, Cell, full_grid
 
 BENCH_DIR = Path(__file__).resolve().parent
+# The e-means records of the main tables. They were made before the package moved to emeans-core; `speed.jsonl` holds
+# the Lloyd baselines and, for e-means, only the spot check on current versions.
+PUBLISHED_FILES = ("speed-pre-emeans-core.jsonl", "speed-emeans-rocm-0.2.6.jsonl")
 OBJECTIVE_TOLERANCE = 0.005
 GPU_NOT_HELP = "GPU does not help"
 CPU_WINS = "CPU e-means wins"
@@ -299,7 +303,9 @@ def _protocol(
     ]
 
 
-def _header(records: list[dict[str, Any]], title: str, smoke: bool) -> list[str]:
+def _header(
+    records: list[dict[str, Any]], title: str, smoke: bool, current: Sequence[dict[str, Any]] = ()
+) -> list[str]:
     ok = [r for r in records if r.get("status") == "ok"]
     out = [f"# {title}", ""]
     if smoke:
@@ -321,6 +327,13 @@ def _header(records: list[dict[str, Any]], title: str, smoke: bool) -> list[str]
         if value is not None:
             out.append(f"- {name}: {value}")
     out += _engine_lines(ok)
+    now = [r for r in current if r.get("status") == "ok"]
+    if now:
+        out.append("- versions of the spot check and of the defaults section:")
+        for name, group, key in fields:
+            if group == "versions" and name != "scikit-learn" and (value := _field_values(now, group, key)):
+                out.append(f"  - {name}: {value}")
+        out += [f"  {line}" for line in _engine_lines(now)]
     out.append("")
     return out
 
@@ -1939,6 +1952,7 @@ def render(
     version_speed: list[dict[str, Any]] | None = None,
     defaults: list[dict[str, Any]] | None = None,
     defaults_ari: list[dict[str, Any]] | None = None,
+    spot: list[dict[str, Any]] | None = None,
 ) -> str:
     """
     Render RESULTS.md.
@@ -1958,6 +1972,8 @@ def render(
         fork comparisons instead of the Triton records of `records`.
     :param defaults: Records of the defaults grid; with them the page has the defaults section and its cuts.
     :param defaults_ari: Lines of `defaults-ari.jsonl`; without them the ARI columns of that section show "-".
+    :param spot: E-means records of the spot check on current versions; with them `records` are the published ones, the
+        page has the spot-check section, and the defaults section takes its existing sizes from the spot check.
     :returns: Markdown text.
     """
     rows = aggregate(records)
@@ -1966,8 +1982,11 @@ def render(
     compares = main_comparison(rows)
     speedups = gpu_speedups(rows)
     host = next(((r.get("host") or {}).get("gpu") for r in records if (r.get("host") or {}).get("gpu")), None)
-    lines = _header(records, title, smoke)
+    main_emeans = records if spot is None else spot
+    lines = _header(records, title, smoke, [*(spot or []), *(defaults or [])] if spot else ())
     lines += _render_headline(reaches, compares, speedups, host or "GPU", rows)
+    if spot:
+        lines[-1:] = [notes.PUBLISHED_VERSIONS_NOTE, ""]
     lines += _protocol(records, precision_records, defaults or ())
     lines += _render_passes(reaches, compares)
     lines += _render_main_comparison(compares)
@@ -1976,8 +1995,10 @@ def render(
     lines += table
     lines += _render_where(summary, speedups, compares, rows)
     lines += _render_gpu_engines(rows)
+    if spot:
+        lines += spot_check.spot_check_section(records, spot)
     if defaults:
-        lines += defaults_report.defaults_section(defaults, records, defaults_ari or [])
+        lines += defaults_report.defaults_section(defaults, main_emeans, defaults_ari or [])
     if fork_speed is not None and fork_precision is not None:
         lines += fork_comparison(
             version_speed if version_speed is not None else records, fork_speed, precision_records or [], fork_precision
@@ -1993,7 +2014,8 @@ def render(
         )
     lines += ["## Pass sweep", ""]
     lines += _sweep_tables(rows) or ["No sweep records.", ""]
-    extra_cuts = defaults_report.defaults_cuts(defaults or [], records)
+    extra_cuts = notes.SPOT_CHECK_CUTS if spot else ()
+    extra_cuts += defaults_report.defaults_cuts(defaults or [], main_emeans)
     extra_cuts += (notes.VERSION_ARI_CUT,) if compare_versions else ()
     lines += _render_cuts(records, rows, reaches, extra_cuts=extra_cuts)
     lines += ["## Not run", ""]
@@ -2085,6 +2107,14 @@ def main() -> int:
     parser.add_argument(
         "--version-ari", type=Path, default=None, help="records written by compare_versions.py (ARI and gate)"
     )
+    parser.add_argument(
+        "--published",
+        type=Path,
+        nargs="*",
+        default=None,
+        help="e-means speed records of the main tables (default: the two archives in results/); the e-means records "
+        "of --results are then the spot check. Without any file the page is made from --results alone",
+    )
     parser.add_argument("--defaults", type=Path, default=None, help="records of run_grid.py --defaults")
     parser.add_argument("--defaults-ari", type=Path, default=None, help="lines written by defaults_ari.py")
     args = parser.parse_args()
@@ -2094,7 +2124,20 @@ def main() -> int:
     if not results.exists():
         sys.stderr.write(f"no records at {results}\n")
         return 2
-    records = load_records(results)
+    current = load_records(results)
+    published = args.published
+    if published is None:
+        own_file = args.smoke or args.results is not None
+        published = [] if own_file else [BENCH_DIR / "results" / name for name in PUBLISHED_FILES]
+    absent = [str(path) for path in published if not path.is_file()]
+    if absent:
+        sys.stderr.write(f"no published records at {', '.join(absent)}\n")
+        return 2
+    spot = spot_check.emeans_records(current) if published else None
+    records = current
+    if published:
+        records = [r for path in published for r in load_records(path)]
+        records += [r for r in current if r.get("method") in LLOYD_METHODS]
     defaults_path = args.defaults or (smoke_dir if args.smoke else BENCH_DIR / "results") / "defaults.jsonl"
     ari_path = args.defaults_ari or (smoke_dir if args.smoke else BENCH_DIR / "results") / "defaults-ari.jsonl"
     defaults = load_records(defaults_path) if defaults_path.is_file() else []
@@ -2112,7 +2155,7 @@ def main() -> int:
         emeans_methods = [m for m in methods if METHODS[m].engine == "e-means"]
         defaults_datasets = sorted({r["data"] for r in defaults}) or datasets
         problems += defaults_report.check_defaults(defaults, emeans_methods, defaults_datasets)
-        problems += defaults_report.check_ari(defaults_ari, defaults, records)
+        problems += defaults_report.check_ari(defaults_ari, defaults, current)
         contradictions = spike_contradictions(precision_records)
         for problem in problems:
             sys.stdout.write(problem + "\n")
@@ -2150,6 +2193,7 @@ def main() -> int:
         version_speed=version_speed,
         defaults=defaults,
         defaults_ari=defaults_ari,
+        spot=spot,
     )
     out.write_text(text, encoding="utf-8")
     sys.stderr.write(f"wrote {out}\n")

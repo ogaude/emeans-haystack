@@ -108,8 +108,9 @@ Run the tests too: `hatch run bench-cpu:test`, `hatch run bench-gpu:test`, `hatc
 
 Run one env at a time, never concurrently: CPU and GPU runs would disturb each other's timings and can
 exhaust host RAM. Every run appends to `results/speed.jsonl`. The 744 e-means records of the earlier engines were moved to
-`results/speed-emeans-rocm-0.2.6.jsonl` (Triton) and `results/speed-pre-emeans-core.jsonl` (CPU and native GPU);
-`results/speed.jsonl` holds the Lloyd records and what the reruns add. Order:
+`results/speed-emeans-rocm-0.2.6.jsonl` (Triton) and `results/speed-pre-emeans-core.jsonl` (CPU and native GPU).
+They are still the source of the main tables and the pass sweep of `RESULTS.md`. `results/speed.jsonl` holds the Lloyd
+records and the spot check on current versions (8 Cohere main cells per e-means method, seed 0). Order of a full run:
 
 ```bash
 hatch run bench-gpu-fork:run run_grid.py --methods emeans-gpu-triton-fp32 emeans-gpu-triton-bf16
@@ -200,12 +201,13 @@ hatch run bench-gpu:run run_grid.py --defaults --methods emeans-gpu-native-fp32
 hatch run bench-cpu:run run_grid.py --defaults --status        # what is missing
 ```
 
-The existing main grid is rerun on emeans-core 0.2.6 and emeans-rocm 0.2.16 with the commands of "Full run".
+The existing main grid was not rerun in full on emeans-core 0.2.6, faiss-cpu 1.16.1 and emeans-rocm 0.2.16. The spot
+check covers the 8 Cohere main cells with seed 0: the commands of "Full run" with `--data cohere --seeds 0 --kind main`.
 
 ### ARI between settings
 
 ```bash
-hatch run bench-cpu:run defaults_ari.py
+hatch run bench-cpu:run defaults_ari.py --main-data cohere --main-seeds 0 --require-all
 ```
 
 `defaults_ari.py` reads `results/defaults.jsonl`, `results/speed.jsonl` and `scratch/labels/` (`--defaults`,
@@ -213,7 +215,8 @@ hatch run bench-cpu:run defaults_ari.py
 (`setting`, `device`, `default-sets` and `seeds`), each with the median, minimum and maximum ARI and a `sources`
 digest of the records it used. In `seeds` lines the `seeds` field holds `[a, b]` pairs; in the other lines it holds
 the seed list. It exits 2 for a record of another emeans-core or emeans-rocm version, a missing or unreadable label
-file, or no record. A method that lacks a record in any cell of its grid is left out and listed; with
+file, or no record. `--main-data` and `--main-seeds` say which part of the main grid was run (here the spot check;
+default: all of it); with one seed there is no `seeds` line for it. A method that lacks a record in any cell of its grid is left out and listed; with
 `--require-all` the file is still written and the script then exits 2.
 
 ## Precision study
@@ -242,11 +245,14 @@ hatch run bench-cpu:run report.py \
 `--check` lists problems: missing cells, fewer than 3 seeds, failed or timed-out cells, results that contradict the
 earlier precision spike, missing defaults records or defaults cells with fewer than 10 seeds, and a
 `defaults-ari.jsonl` that is absent, has no `sources` or was computed from other records than the current ones
-(the digest is compared, never file dates). It exits 1 when it lists anything. `report.py` writes `RESULTS.md` from
-`results/speed.jsonl`, `results/precision.jsonl` and, when they exist, `results/defaults.jsonl` and
+(the digest is compared, never file dates). It exits 1 when it lists anything, so it exits 1 for the 6 accepted spike
+contradictions of the precision study. `report.py` writes `RESULTS.md` from the two archives above and the Lloyd
+records (main tables and pass sweep), the e-means records of `results/speed.jsonl` (section "Spot check on current
+versions"), `results/precision.jsonl` and, when they exist, `results/defaults.jsonl` and
 `results/defaults-ari.jsonl` (`--defaults` and `--defaults-ari` give other paths), which adds the section
 "Defaults: Haystack vs emeans-core". With the four version flags the page also carries the version comparison; give
-all four or none. `--smoke` reads and writes under `scratch/smoke/`.
+all four or none. `--published FILE...` gives other files than the two archives; with `--results` or `--smoke` and no
+`--published`, the page is made from that one file. `--smoke` reads and writes under `scratch/smoke/`.
 
 Local only: `report.py` can add a comparison of the Triton records with those of the earlier fork build, which were
 replaced by the `emeans-rocm` 0.2.5 rerun (itself replaced by the 0.2.6 rerun) and are not committed. The published `RESULTS.md` leaves it out, because
@@ -273,17 +279,10 @@ hatch run bench-cpu:run report.py --out scratch/RESULTS-with-fork.md \
   inside the min-max of the 0.2.5 objectives and the median ARI between versions is at least the median ARI between
   0.2.5 seeds; any failing setting exits 3 and needs an owner decision. The result is in
   `results/version-ari-emeans-rocm-0.2.5-0.2.6.jsonl`.
-- `report.py` renders the comparison when given the three files:
-
-```bash
-hatch run bench-cpu:run report.py \
-  --prev-speed results/speed-emeans-rocm-0.2.5.jsonl \
-  --prev-precision results/precision-emeans-rocm-0.2.5.jsonl \
-  --version-ari results/version-ari-emeans-rocm-0.2.5-0.2.6.jsonl
-```
+- `report.py` renders the comparison when given the four version flags (see "Report").
 
 ## What is committed
 
-Committed: the scripts, tests, `RESULTS.md` and `results/*.jsonl` (the ARI file and both archives included) (records carry no hostname or username; the
+Committed: the scripts, tests, `RESULTS.md` and `results/*.jsonl` (the ARI file, both archives and the revival check `threshold-check.jsonl` included) (records carry no hostname or username; the
 host label comes from `BENCH_HOST_LABEL`). Not committed: `cache/` (the 3 GB data file) and `scratch/`
 (smoke output, temporary centroids).

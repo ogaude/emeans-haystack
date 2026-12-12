@@ -327,6 +327,15 @@ def _work(size: tuple[int, int]) -> int:
     return size[0] * size[1]
 
 
+def _few_seeds(rows: list[DefaultsRow]) -> str:
+    """Say so when the existing sizes were run with one seed: there is no spread and no ARI between seeds."""
+    main = [r for r in rows if r.kind == "main"]
+    if not main or max(r.n_seeds for r in main) > 1:
+        return ""
+    data = ", ".join(sorted({r.data for r in main}))
+    return f" These rows are the spot check ({data} only, one seed), so they show no spread and no ARI between seeds."
+
+
 def _existing_table(rows: list[DefaultsRow], idx: Index, ari: _Ari, default_gpu: str) -> list[str]:
     pairs = _existing_pairs(rows)
     if not pairs:
@@ -368,7 +377,7 @@ def _existing_table(rows: list[DefaultsRow], idx: Index, ari: _Ari, default_gpu:
             "Objective and times are `median [min-max]` over seeds. GPU times are end to end (fit plus "
             "host-to-device copy). `ARI vs CPU run` is the ARI between the CPU fit and this fit of the same seed; "
             f"the CPU row shows it against `{default_gpu}`. `ARI between seeds` is the reference: the ARI between "
-            "two seeds of this method."
+            f"two seeds of this method.{_few_seeds(rows)}"
         ),
         "",
     ]
@@ -636,7 +645,6 @@ def _notes_section(rows: list[DefaultsRow]) -> list[str]:
         ),
         "- CPU fits at 1000 x 32 are single-threaded in emeans-core.",
         "- One AMD RX 9060 XT is the only GPU measured.",
-        f"- {notes.CPU_SPOT_CHECK_NOTE}",
         "",
     ]
 

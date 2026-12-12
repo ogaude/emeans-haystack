@@ -202,3 +202,12 @@ def test_cpu_only_records_write_cpu_lines_and_name_absent_methods(
     assert {x["comparison"] for x in written} == {"setting", "default-sets", "seeds"}
     assert not (tmp_path / "out" / "ari.jsonl.tmp").exists()
     assert da.main([*args, "--require-all"]) == 2
+
+
+def test_main_grid_of_one_seed_and_one_data_set_has_no_seed_lines(tmp_path: Path) -> None:
+    speed = [make_record(Cell(m, "cohere", *MAIN, 0, "main", None), tmp_path) for m in (CPU, NATIVE, GPU, BF16)]
+    lines, absent = da.compute([], speed, tmp_path / "labels", datasets=("random", "cohere"), defaults_sizes=[SMALL],
+                               defaults_seeds=(0, 1), main_sizes=[MAIN], main_seeds=(0,),
+                               main_datasets=("cohere",))  # fmt: skip
+    assert not [a for a in absent if a.endswith("(main grid)")]
+    assert [(x["comparison"], x["data"], len(x["ari"])) for x in lines] == [("default-sets", "cohere", 1)] * 3
