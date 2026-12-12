@@ -189,8 +189,9 @@ VERSION_CENTROIDS_NOTE = (
 
 VERSION_TIME_NOTE = (
     "Timings, as measured: the Triton fit times of 0.2.6 are about those of 0.2.5 when cold (median ratio in the "
-    "speed line above) and shorter when warm. The whole runs took longer, by about 15-20 %: "
-    "the grid 4 h 35 min against 3 h 58 min, the precision study 4964 s against about 4006 s. "
+    "speed line above) and shorter when warm. The whole runs took longer: "
+    "the grid 4 h 35 min against 3 h 58 min (about 16 %), "
+    "the precision study 4964 s against about 4006 s (about 24 %). "
     "These wall times include everything around the fits and are not interpreted "
     "here; speed is not the claim of this page."
 )
@@ -221,7 +222,9 @@ NATIVE_SLOWDOWN_NOTE = (
     "revived centroids, which costs a second accumulation per batch on the plain PyTorch path; with that tracking "
     "switched off, 1.16.1 was as fast as 1.16.0 (1000000 x 1024 and x 16384). In return the objective was 0.05 % and "
     "0.10 % lower at those two sizes (one seed). The Triton kernels do this in one step and did not slow down the "
-    "same way. The direct faiss figures in this paragraph were measured by hand and have no committed records."
+    "same way. The direct faiss figures in this paragraph were measured by hand and have no committed records; the "
+    "spot check above, which compares the whole packages, has objective changes of +0.01 % and -0.09 % at those two "
+    "sizes."
 )
 
 REVIVAL_NOTE = (
@@ -261,9 +264,11 @@ SPOT_CHECK_CUTS: tuple[tuple[str, str, str], ...] = (
         "any change of `faiss.Kmeans` between 1.16.0 and 1.16.1",
     ),
     (
-        "Imports stay inside the timer at the existing sizes and are outside it at the small sizes",
-        "the Lloyd baselines were timed with their imports and were not rerun",
-        "cold times of the two parts cannot be compared with each other",
+        "Imports are timed for the CPU methods at the existing sizes only; the import of PyTorch is never timed",
+        "the Lloyd baselines were timed with their imports and were not rerun; a GPU method imports PyTorch in the "
+        "check that it can run, before the clock starts",
+        "cold times of the two parts cannot be compared with each other, and a first GPU fit in a new process also "
+        "waits for PyTorch to load",
     ),
     (
         (
@@ -288,6 +293,7 @@ DEFAULTS_DECISION = (
     "the setting `p20-sample` at the small sizes, whose objective is lower than that of `haystack` in the median of "
     "every row of `The three effects`. The seeding rests on `p5-kpp` and `core`: k-means++ gives no consistent gain "
     "and costs the most time on the GPU. The GPU limit rests on `Where the GPU starts to pay` and on the cold times of "
-    "`p20-sample` at n x k = 1.0e7, where emeans-rocm beats the CPU and the stock engine does not. No figure was rerun "
-    "for this choice: every benchmark run states its passes, seeding and device."
+    "`p20-sample` at n x k = 1.0e7, where emeans-rocm beats the CPU and the stock engine does not; loading PyTorch "
+    "is not in these times and comes on top in a new process. No figure was rerun for this choice: every benchmark run "
+    "states its passes, seeding and device."
 )

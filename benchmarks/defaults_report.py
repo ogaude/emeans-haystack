@@ -648,8 +648,9 @@ def _notes_section(rows: list[DefaultsRow]) -> list[str]:
         "- GPU fits are not bit-reproducible: the same seed on the GPU can give another fit.",
         f"- {notes.WARM_COPY_NOTE}",
         (
-            "- Imports are outside the timer at the small sizes and inside it at the existing sizes, like the "
-            "Lloyd baselines, so cold times of the two parts are not comparable with each other."
+            "- No import is timed at the small sizes. At the existing sizes the CPU methods are timed with their "
+            "imports, and the GPU methods without the import of PyTorch, so cold times of the two parts are not "
+            "comparable with each other."
         ),
         "- CPU fits at 1000 x 32 are single-threaded in emeans-core.",
         "- One AMD RX 9060 XT is the only GPU measured.",

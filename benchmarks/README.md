@@ -29,8 +29,9 @@ The same protocol is printed at the top of `RESULTS.md`.
 - The final objective is computed by one shared exact scorer (CPU, FP32 distances, float64 accumulation) for
   every method.
 - Cold time is the first run in a fresh process. Warm time is a repeat in the same process (skipped for CPU
-  cells estimated over 5 minutes). Host-to-GPU transfer is timed separately. Imports are inside the timer in the
-  main grid (like the Lloyd baselines) and outside it in the defaults grid. `seconds` excludes the host-to-GPU
+  cells estimated over 5 minutes). Host-to-GPU transfer is timed separately. In the main
+  grid the CPU methods, Lloyd included, are timed with their imports. The GPU methods import PyTorch before the clock
+  starts, in both grids, so GPU cold times do not include it. In the defaults grid no import is timed. `seconds` excludes the host-to-GPU
   copy (`transfer_s`) and the final labelling (`assign_seconds`); `train_seconds` excludes the k-means++ seeding,
   so it is shown only as training time without seeding.
 - At least 3 seeds (0, 1, 2).
@@ -179,9 +180,8 @@ hour each.
 ## Defaults grid
 
 The defaults of `emeans-haystack` up to 0.1.3 against emeans-core's. `run_grid.py --defaults` runs the four e-means
-methods at four small
-sizes (1000 x 32, 10000 x 100, 10000 x 1000, 100000 x 100) on random and Cohere data, 10 seeds, with four settings
-(`--settings`, from `methods.SETTINGS`), and writes `results/defaults.jsonl`:
+methods at four small sizes (1000 x 32, 10000 x 100, 10000 x 1000, 100000 x 100) on random and Cohere data, 10 seeds,
+with four settings (`--settings`, from `methods.SETTINGS`), and writes `results/defaults.jsonl`:
 
 | Setting | Passes | Seeding |
 |---|---|---|

@@ -231,8 +231,9 @@ def _protocol(
     defaults: Sequence[dict[str, Any]] = (),
 ) -> list[str]:
     imports = (
-        " Imports are inside the timer at the existing sizes, like the Lloyd baselines, and outside it at the "
-        "small sizes of the defaults section."
+        " At the existing sizes the CPU methods, Lloyd included, are timed with their imports. The GPU methods import "
+        "PyTorch before the clock starts, at every size, so GPU cold times do not include it. At the small sizes of "
+        "the defaults section no import is timed."
         if defaults
         else ""
     )
