@@ -208,9 +208,10 @@ SPOT_CHECK_NOTE = (
     "1.16.1 and `emeans-rocm` from 0.2.6 to 0.2.16. A difference on the GPU can therefore come from the new "
     "`emeans-rocm` version as well as from the move to emeans-core; the table does not separate them. The lower "
     "objective at 100000 x 65536 on the CPU comes from faiss-cpu 1.16.1, which places revived centroids differently: a "
-    "direct faiss run with the same start and the same `unused_threshold=0.1` gives the same objective as the rerun. "
-    "That cell has about 1.5 rows per centroid, where revival matters most. The CPU times are mostly shorter than the "
-    "published ones, most at k = 1024; the cause was not looked into."
+    "direct faiss run with the same seed and the same `unused_threshold=0.1` gives nearly the same objective as the "
+    "rerun, 0.06534 against 0.06532 (seed 0, `results/threshold-check.jsonl`). That cell has about 1.5 rows per "
+    "centroid, where revival matters most. The CPU times are mostly shorter than the published ones, most at k = 1024; "
+    "the cause was not looked into."
 )
 
 NATIVE_SLOWDOWN_NOTE = (
@@ -220,7 +221,7 @@ NATIVE_SLOWDOWN_NOTE = (
     "revived centroids, which costs a second accumulation per batch on the plain PyTorch path; with that tracking "
     "switched off, 1.16.1 was as fast as 1.16.0 (1000000 x 1024 and x 16384). In return the objective was 0.05 % and "
     "0.10 % lower at those two sizes (one seed). The Triton kernels do this in one step and did not slow down the "
-    "same way."
+    "same way. The direct faiss figures in this paragraph were measured by hand and have no committed records."
 )
 
 REVIVAL_NOTE = (

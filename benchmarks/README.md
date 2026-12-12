@@ -178,7 +178,8 @@ hour each.
 
 ## Defaults grid
 
-Haystack's defaults against emeans-core's. `run_grid.py --defaults` runs the four e-means methods at four small
+The defaults of `emeans-haystack` up to 0.1.3 against emeans-core's. `run_grid.py --defaults` runs the four e-means
+methods at four small
 sizes (1000 x 32, 10000 x 100, 10000 x 1000, 100000 x 100) on random and Cohere data, 10 seeds, with four settings
 (`--settings`, from `methods.SETTINGS`), and writes `results/defaults.jsonl`:
 
@@ -188,6 +189,10 @@ sizes (1000 x 32, 10000 x 100, 10000 x 1000, 100000 x 100) on random and Cohere 
 | `p20-sample` | 20 | sample rows |
 | `p5-kpp` | 5 | k-means++ |
 | `core` | emeans-core's own (`nepochs=None`, `init="auto"`): 20 passes and k-means++ when n x k is at most 1e7, else 5 and sample | |
+
+`haystack` holds the defaults up to 0.1.3: 5 passes, and a GPU only from n x k = 1e10. Since 0.2.0 the default is
+`nepochs=None`, sampled rows and a GPU from n x k = 1e7; at these four sizes its passes and seeding are those of
+`p20-sample`.
 
 No shared start is passed, so each setting seeds itself; the record keeps `setting`, `init_used`, `passes_used`,
 `train_seconds` and `assign_seconds`. The scorer saves each fit's labels as `scratch/labels/<cell key>.npy` (for the

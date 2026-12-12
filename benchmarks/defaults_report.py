@@ -708,12 +708,13 @@ def defaults_cuts(
     return (
         (
             "No Lloyd baselines at the small sizes (`faiss-lloyd`, `sklearn-lloyd`)",
-            "the question is Haystack's defaults against emeans-core's, both e-means; a Lloyd fit has no setting",
+            "the question is Haystack's defaults up to 0.1.3 against emeans-core's, both e-means; a Lloyd fit has no "
+            "setting",
             "e-means against Lloyd at 1000 x 32 to 100k x 100",
         ),
         (
             f"Four small sizes only ({', '.join(_label(n, k) for n, k in small)}), up to {seeds} seeds",
-            "cost; all are at or below n x k 1e7, where emeans-core's own defaults differ from Haystack's",
+            "cost; all are at or below n x k 1e7, where emeans-core's own defaults differ from Haystack's up to 0.1.3",
             gap or "sizes between the small and the existing ones",
         ),
         (
