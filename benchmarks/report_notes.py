@@ -265,10 +265,14 @@ SPOT_CHECK_CUTS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "Imports are timed for the CPU methods at the existing sizes only; the import of PyTorch is never timed",
-        "the Lloyd baselines were timed with their imports and were not rerun; a GPU method imports PyTorch in the "
-        "check that it can run, before the clock starts",
-        "cold times of the two parts cannot be compared with each other, and a first GPU fit in a new process also "
-        "waits for PyTorch to load",
+        (
+            "the Lloyd baselines were timed with their imports and were not rerun; a GPU method imports PyTorch in the "
+            "check that it can run, before the clock starts"
+        ),
+        (
+            "cold times of the two parts cannot be compared with each other, and a first GPU fit in a new process also "
+            "waits for PyTorch to load"
+        ),
     ),
     (
         (
