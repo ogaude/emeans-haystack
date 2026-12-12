@@ -194,7 +194,8 @@ the [emeans-rocm README](https://github.com/ogaude/e-means-rocm) reports FP32, F
 - Lloyd's k-means wins some cells. With 5 passes, the default at these sizes, CPU e-means has the lower objective in 11 of 14 comparable
   main cells. Lloyd's k-means is better at Cohere 100k x 65536 (e-means +22.22 %), random 100k x 16384 (+7.90 %) and
   random 100k x 65536 (+36.81 %). The two 65536 cells are degenerate, with 1.5 rows per centroid.
-- Per pass, CPU e-means is not faster: scikit-learn `KMeans` is cheaper per pass at 100k.
+- Per pass, CPU e-means is not faster: it takes between 4 % less and 56 % more time than `faiss.Kmeans` (less only at
+  random 100k x 65536), and scikit-learn `KMeans` is cheaper per pass at 100k.
 - Random data (Gaussian noise, no cluster structure) is there mainly for speed, but it also counts in two of the 5 sweep
   comparisons and 7 of the 14 comparable cells. On Cohere alone, e-means has the lower objective in 6 of 7.
 

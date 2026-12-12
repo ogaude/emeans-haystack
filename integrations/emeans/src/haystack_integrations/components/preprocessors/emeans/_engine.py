@@ -174,8 +174,8 @@ def fit_or_use_cpu(
     """
     Run `emeans_core.fit`; with `device="auto"`, warn and train on the CPU when the GPU fit cannot run or fails.
 
-    emeans-core has the same fallback, but logs it once per process, so a later CPU fit could run for a long time
-    before the user learns of it. Here the warning comes before every such CPU fit with `init="sample"`.
+    emeans-core has the same fallback, but up to 0.2.6 logs it once per process and cause, so a later CPU fit could run
+    for a long time before the user learns of it. Here the warning comes before every such CPU fit with `init="sample"`.
 
     Other `init` values can run k-means++, which is slow and no GPU work. They keep emeans-core's fallback: it reuses
     the seeds of the failed GPU fit and raises a seeding error as it is. Its own warning comes before the first CPU fit
