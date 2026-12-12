@@ -169,7 +169,7 @@ def source_label(engine: str, faiss_version: str | None) -> str:
 
 
 def fit_report(out: FitOutput) -> dict[str, Any]:
-    """Map a `FitOutput` to the stats and metadata keys of 0.1.3 plus `rung`, `engine` and `fallback_code`."""
+    """Map a `FitOutput` to the stats and metadata keys of 0.1.3 plus `init`, `rung`, `engine` and `fallback_code`."""
     info = out.info
     imbalance = info.get("imbalance")
     alpha0 = info.get("alpha0")
@@ -183,6 +183,7 @@ def fit_report(out: FitOutput) -> dict[str, Any]:
         "emeans_source": source_label(info["engine"], info.get("faiss_version")),
         "faiss_version": info["faiss_version"],
         "nepochs": float(info["nepochs"]),
+        "init": info.get("init"),
         "batch_size": info["batch_size"],
         "alpha0": None if alpha0 is None else float(alpha0),
         "n_splits": info["n_splits"],

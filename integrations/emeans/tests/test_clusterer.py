@@ -487,6 +487,7 @@ class TestFitIfMissing:
             {"k": 2, "unknown": 1},
             {"k": 2, "spherical": "no"},
             {"k": 2, "nepochs": float("inf")},
+            {"k": 2, "init": "random"},
             {1: 2},
             ["k"],
             "k",
@@ -495,6 +496,14 @@ class TestFitIfMissing:
     def test_invalid_fit_params(self, fit_params: object) -> None:
         with pytest.raises(ValueError):
             EmeansDocumentClusterer(model_path="m.npz", fit_if_missing=True, fit_params=fit_params)
+
+    def test_init_in_fit_params(self, docs: list[Document], tmp_path: Path) -> None:
+        path = str(tmp_path / "i.npz")
+        comp = EmeansDocumentClusterer(
+            model_path=path, device="cpu", fit_if_missing=True, fit_params={"k": 3, "init": "k-means++"}
+        )
+        comp.run(documents=docs)
+        assert load_model(path).metadata["init"] == "k-means++"
 
     def test_euclidean_auto_fit(self, make_docs: MakeDocs, tmp_path: Path) -> None:
         comp = EmeansDocumentClusterer(

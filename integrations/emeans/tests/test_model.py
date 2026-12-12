@@ -28,6 +28,7 @@ CALLER_KEYS = {
     "n_train": 10,
     "seed": 1,
     "nepochs": 5.0,
+    "init": "sample",
     "backend": "cpu",
     "assignment_backend": "faiss",
     "precision_used": "fp32",
@@ -89,7 +90,7 @@ def test_round_trip(tmp_path: Path) -> None:
     assert model.centroids.dtype == np.float32
     np.testing.assert_array_equal(model.centroids, c)
     assert set(model.metadata) == set(METADATA_KEYS)
-    assert len(METADATA_KEYS) == 19
+    assert len(METADATA_KEYS) == 20
     assert model.metadata["format_version"] == 1
     assert model.metadata["centroids_sha256"] == expected_checksum(c, spherical=True)
     assert model.metadata["centroids_sha256"] == model_checksum(c, spherical=True)
@@ -404,6 +405,7 @@ def test_loads_0_1_3_model_without_new_keys(tmp_path: Path) -> None:
         expected_shape = data["centroids"].shape
     model = load_model(str(path))
     assert "rung" not in model.metadata
+    assert "init" not in model.metadata
     assert model.centroids.shape == expected_shape
     assert (model.k, model.d) == expected_shape
 

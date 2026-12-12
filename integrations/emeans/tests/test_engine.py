@@ -39,6 +39,7 @@ REPORT_KEYS = {
     "rung",
     "engine",
     "fallback_code",
+    "init",
 }
 
 
@@ -286,6 +287,7 @@ class TestFitReport:
         report = _engine.fit_report(out)
         assert set(report) == REPORT_KEYS
         assert report["nepochs"] == 5.0
+        assert report["init"] == "sample"
         assert isinstance(report["nepochs"], float)
         assert isinstance(report["imbalance"], float)
         assert math.isnan(report["imbalance"])

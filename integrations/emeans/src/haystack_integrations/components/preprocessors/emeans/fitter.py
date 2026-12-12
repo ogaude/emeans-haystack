@@ -32,6 +32,7 @@ from haystack_integrations.components.preprocessors.emeans._utils import (
 logger = logging.getLogger(__name__)
 
 _PRECISIONS = ("auto", "fp32", "bf16", "fp16")
+_INITS = ("auto", "k-means++", "sample")
 _MIN_USABLE_DOCUMENTS = 2
 _EMPTY_CENTROID_NORM = 0.5
 _FIT_FALLBACKS = ("gpu_memory", "gpu_error")  # CPU fallbacks decided during the fit, after the backend was selected
@@ -70,6 +71,7 @@ class EmeansFitter:
         deterministic: bool = False,
         max_points_per_centroid: int | None = None,
         overwrite: bool = False,
+        init: Literal["auto", "k-means++", "sample"] = "sample",
     ) -> None:
         """
         Create an EmeansFitter.
@@ -93,6 +95,9 @@ class EmeansFitter:
             cluster assignment, backend probes) also runs with deterministic algorithms on.
         :param max_points_per_centroid: If set and `n > max_points_per_centroid * k`, train on a random subset.
         :param overwrite: If `False`, an existing file at `model_path` raises `FileExistsError`.
+        :param init: How the starting centroids are chosen. `"sample"` takes random rows. `"k-means++"` spreads them
+            out; it can help on small inputs with well-separated clusters, but it runs on the CPU even for GPU fits and
+            its time grows with `n * k`. `"auto"` is k-means++ when `n * k` is at most 1e7, otherwise `"sample"`.
         """
         check_positive_int("k", k, allow_none=True)
         check_positive_int("target_cluster_size", target_cluster_size, allow_none=True)
@@ -110,6 +115,9 @@ class EmeansFitter:
         if precision not in _PRECISIONS:
             msg = f"precision must be one of {_PRECISIONS}, got {precision!r}"
             raise ValueError(msg)
+        if init not in _INITS:
+            msg = f"init must be one of {_INITS}, got {init!r}"
+            raise ValueError(msg)
         self.model_path = model_path
         self.k = optional_int(k)
         self.target_cluster_size = optional_int(target_cluster_size)
@@ -122,6 +130,7 @@ class EmeansFitter:
         self.deterministic = deterministic
         self.max_points_per_centroid = optional_int(max_points_per_centroid)
         self.overwrite = overwrite
+        self.init = init
 
     @staticmethod
     def _check_exactly_one(k: int | None, target_cluster_size: int | None) -> None:
@@ -149,6 +158,7 @@ class EmeansFitter:
             deterministic=self.deterministic,
             max_points_per_centroid=self.max_points_per_centroid,
             overwrite=self.overwrite,
+            init=self.init,
         )
 
     @classmethod
@@ -233,7 +243,7 @@ class EmeansFitter:
             nepochs=self.nepochs,
             deterministic=self.deterministic,
             gpu_threshold=self.gpu_threshold,
-            init="sample",
+            init=self.init,
             max_points_per_centroid=self.max_points_per_centroid,
             backend=backend,
         )
@@ -270,6 +280,7 @@ class EmeansFitter:
             "n_train": report["n_train"],
             "seed": self.seed,
             "nepochs": report["nepochs"],
+            "init": report["init"],
             "backend": report["backend"],
             "assignment_backend": report["assignment_backend"],
             "precision_used": report["precision_used"],
@@ -298,6 +309,7 @@ class EmeansFitter:
             "emeans_source": report["emeans_source"],
             "faiss_version": report["faiss_version"],
             "nepochs": report["nepochs"],
+            "init": report["init"],
             "batch_size": report["batch_size"],
             "alpha0": report["alpha0"],
             "n_splits": report["n_splits"],

@@ -28,6 +28,7 @@ METADATA_KEYS: tuple[str, ...] = (
     "n_train",
     "seed",
     "nepochs",
+    "init",
     "backend",
     "assignment_backend",
     "precision_used",

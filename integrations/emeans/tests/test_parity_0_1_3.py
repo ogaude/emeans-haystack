@@ -67,7 +67,7 @@ def _documents(name: str) -> list[Document]:
 
 def _fit_params(name: str) -> dict[str, Any]:
     """The recorded parameters, with the 0.1.3 defaults written out where a later version changed them."""
-    return {"nepochs": 5.0, **META["configs"][name]["params"]}
+    return {"nepochs": 5.0, "init": "sample", **META["configs"][name]["params"]}
 
 
 def _score_key(name: str) -> str:

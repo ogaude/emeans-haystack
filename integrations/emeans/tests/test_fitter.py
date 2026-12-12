@@ -42,6 +42,7 @@ STATS_TYPES: dict[str, type] = {
     "train_seconds": float,
     "unused_threshold": float,
     "engine": str,
+    "init": str,
 }
 NULLABLE_STATS = ("fallback_reason", "memory_estimate_bytes", "rung", "fallback_code")
 STATS_KEYS = {*STATS_TYPES, *NULLABLE_STATS}
@@ -90,6 +91,9 @@ class TestInit:
             {"max_points_per_centroid": True},
             {"device": "tpu"},
             {"precision": "int8"},
+            {"init": "random"},
+            {"init": "plusplus"},
+            {"init": None},
         ],
     )
     def test_invalid(self, tmp_path: Path, kwargs: dict[str, Any]) -> None:
@@ -118,6 +122,7 @@ class TestInit:
             "deterministic": True,
             "max_points_per_centroid": 50,
             "overwrite": True,
+            "init": "k-means++",
         }
         data = EmeansFitter(**params).to_dict()
         assert set(data["init_parameters"]) == set(params)
@@ -144,12 +149,14 @@ class TestDefaults:
         f = EmeansFitter(model_path="m.npz", k=2)
         assert f.nepochs is None
         assert f.gpu_threshold == 1e7
+        assert f.init == "sample"
 
     def test_passed_to_fit(self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch) -> None:
         seen = self._recorded_fit(monkeypatch)
         EmeansFitter(model_path=str(tmp_path / "m.npz"), k=4, device="cpu").run(documents=make_docs(40))
         assert seen[0]["nepochs"] is None
         assert seen[0]["gpu_threshold"] == 1e7
+        assert seen[0]["init"] == "sample"
 
     def test_small_fit_runs_20_passes(self, tmp_path: Path, make_docs: MakeDocs) -> None:
         path = str(tmp_path / "m.npz")
@@ -160,13 +167,24 @@ class TestDefaults:
 
     def test_pipeline_saved_by_0_1_x_keeps_its_values(self) -> None:
         data = EmeansFitter(model_path="m.npz", k=2, nepochs=5.0, gpu_threshold=1e10).to_dict()
+        del data["init_parameters"]["init"]  # 0.1.x had no such parameter and always sampled rows
         restored = EmeansFitter.from_dict(data)
-        assert (restored.nepochs, restored.gpu_threshold) == (5.0, 1e10)
+        assert (restored.nepochs, restored.gpu_threshold, restored.init) == (5.0, 1e10, "sample")
 
     def test_none_survives_the_round_trip(self) -> None:
         data = EmeansFitter(model_path="m.npz", k=2).to_dict()
         assert data["init_parameters"]["nepochs"] is None
         assert EmeansFitter.from_dict(data).nepochs is None
+
+
+class TestInitMethod:
+    @pytest.mark.parametrize(
+        ("init", "used"), [("sample", "sample"), ("k-means++", "k-means++"), ("auto", "k-means++")]
+    )
+    def test_method_used_is_reported(self, tmp_path: Path, make_docs: MakeDocs, init: str, used: str) -> None:
+        stats = make_fitter(tmp_path, init=init, device="cpu").run(documents=make_docs(40))["stats"]
+        assert stats["init"] == used
+        assert load_model(str(tmp_path / "m.npz")).metadata["init"] == used
 
 
 class TestRunOverrides:
@@ -205,7 +223,7 @@ class TestStats:
     def test_keys_and_types(self, tmp_path: Path, make_docs: MakeDocs) -> None:
         stats = make_fitter(tmp_path).run(documents=make_docs(50))["stats"]
         assert set(stats) == STATS_KEYS
-        assert len(stats) == 24
+        assert len(stats) == 25
         for key, expected in STATS_TYPES.items():
             assert type(stats[key]) is expected, key
         assert stats["fallback_reason"] is None
