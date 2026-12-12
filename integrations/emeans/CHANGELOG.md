@@ -9,8 +9,22 @@ New fit defaults. They change what a fit without explicit values does; figures a
 - New `EmeansFitter` parameter `init`: `"sample"` (default, the only behaviour before), `"k-means++"` or `"auto"`. The README says when k-means++ helps. The method that ran is in `stats["init"]` and, as an optional key, in the model metadata.
 - With `device="auto"`, a GPU fit that fails during training now starts again on the CPU instead of raising. (A fit whose memory estimate exceeds the free GPU memory already ran on the CPU in 0.1.x.) A warning is logged for each such CPU fit, before it starts unless `init` is `"k-means++"` or `"auto"` (then only the first one in a process comes before), and `stats["fallback_code"]` says why. `EmeansDocumentClusterer` now also uses the CPU, with a warning, when a GPU fails while assigning. Use `device="gpu"` to get the error.
 - When bf16 or fp16 is listed for a GPU but does not pass its probe, for example because the GPU is out of memory, the fit runs in FP32 and a warning says so, also with `precision="auto"`.
-- `emeans-core>=0.2.2` is required: the fitter uses its option to skip the assignment pass after training, whose result it does not need.
 - Pipelines saved by 0.1.x hold the old values explicitly, so they keep them when loaded, and they get `init="sample"`. Models saved by 0.1.x load and assign unchanged; the `.npz` format version is still 1.
+
+Installation, devices and errors:
+
+- AMD: the new `[rocm]` extra installs emeans-rocm (`emeans-core[rocm]`), which 0.1.x asked you to install by hand. Install ROCm PyTorch first, then `pip install "emeans-haystack[rocm]"`. Never use `[gpu]` on AMD: it would replace ROCm PyTorch. `[gpu]` is unchanged (PyTorch from PyPI, for NVIDIA).
+- `device` accepts two new names on the fitter and the clusterer: `"gpu"` (any GPU) and `"rocm"` (AMD only; `RuntimeError` on another GPU). `"cuda"` still works and means `"gpu"`, but is deprecated and gives a `DeprecationWarning` once per process: use `"gpu"`.
+- An empty embedding (`[]`) now raises `ValueError` naming the document, in the fitter, the clusterer and the ranker.
+- The text of `stats["fallback_reason"]` changed. Code that reacts to a fallback should test the new `stats["fallback_code"]`: `None`, `"no_gpu"`, `"no_gpu_backend"`, `"gpu_memory"` or `"gpu_error"`.
+
+Engine and reports:
+
+- e-means now runs through [emeans-core](https://github.com/ogaude/emeans-core), a package by the same author that calls the e-means of faiss-cpu or emeans-rocm. The package's own backend module is gone. With the same data, seed and the old option values, CPU fits are bit-identical to 0.1.3; this was checked on faiss-cpu 1.16.1 and numpy 2.5.5.
+- Dependencies: `emeans-core>=0.2.2,<0.3` is new; 0.2.2 is the minimum because the fitter uses its option to skip the assignment pass after training, whose result it does not need. `faiss-cpu` and `packaging` are no longer direct dependencies; faiss-cpu still comes with emeans-core.
+- New keys in `stats` and in the saved model's metadata: `rung` (the GPU backend option that ran, `None` on the CPU), `engine` (the e-means engine and its version) and `fallback_code`.
+- After a GPU fit with `init="k-means++"` or `"auto"` fell back to the CPU, the log can contain one extra line per process saying that bf16 is not available on the CPU, even if you did not ask for bf16. It is harmless.
+- Fixed: threads that share a component can no longer get the model of another path.
 
 ## 0.1.3
 
