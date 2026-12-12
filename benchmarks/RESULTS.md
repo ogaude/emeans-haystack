@@ -1,6 +1,6 @@
 # Benchmark results
 
-Generated 2026-12-12T16:49:34+00:00.
+Generated 2026-12-12T18:01:22+00:00.
 - host: rx9060xt
 - CPU: Intel(R) Core(TM) Ultra 5 225
 - cores: 10
@@ -307,7 +307,7 @@ The published records above (and the pass sweep) were made with older versions, 
 
 Between the two runs the package moved from its own e-means backend to emeans-core, faiss-cpu went from 1.16.0 to 1.16.1 and `emeans-rocm` from 0.2.6 to 0.2.16. A difference on the GPU can therefore come from the new `emeans-rocm` version as well as from the move to emeans-core; the table does not separate them. The lower objective at 100000 x 65536 on the CPU comes from faiss-cpu 1.16.1, which places revived centroids differently: a direct faiss run with the same start and the same `unused_threshold=0.1` gives the same objective as the rerun. That cell has about 1.5 rows per centroid, where revival matters most. The CPU times are mostly shorter than the published ones, most at k = 1024; the cause was not looked into.
 
-Warm GPU times of the spot check and of the defaults grid: the host-to-device copy added to them is the copy of the cold fit, because the copy of the warm fit was not saved. That copy is at most 24 % of a warm time in a cell (Triton BF16, 1000000 x 1024) and under 10 % in most cells, so the warm times are off by less than that wherever the warm copy was the shorter one. Cold times, objectives and the published figures of November 2026 are not affected. The recording is fixed for later runs; these cells were not rerun (owner, 2026-12-12).
+Warm GPU times of the spot check and of the defaults grid: the host-to-device copy added to them is the copy of the cold fit, because the copy of the warm fit was not saved. That copy is at most 26 % of a warm time in a row (Triton BF16, 100000 x 100, 5 passes) and under 10 % in most rows, so the warm times are off by less than that wherever the warm copy was the shorter one. Cold times, objectives and the published figures of November 2026 are not affected. The recording is fixed for later runs; these cells were not rerun (owner, 2026-12-12).
 
 Native FP32 is slower on the current versions, most at small k. The cause is faiss-cpu 1.16.1, not emeans-core: direct faiss calls without emeans-core show it too (warm, 1.16.0 -> 1.16.1: 0.27 -> 0.45 s at 100000 x 1024, 2.45 -> 4.28 s at 1000000 x 1024, 5.74 -> 7.67 s at 1000000 x 4096). faiss 1.16.1 keeps statistics for placing revived centroids, which costs a second accumulation per batch on the plain PyTorch path; with that tracking switched off, 1.16.1 was as fast as 1.16.0 (1000000 x 1024 and x 16384). In return the objective was 0.05 % and 0.10 % lower at those two sizes (one seed). The Triton kernels do this in one step and did not slow down the same way.
 
@@ -551,7 +551,7 @@ Each effect is measured against `haystack` with the same method: the passes only
 
 ### Where the GPU starts to pay
 
-Rows are sorted by n x k. CPU and GPU are the same setting of the same data and size; the small sizes are shown with the `haystack` and the `core` setting, the existing sizes with the grid's own defaults. GPU times include the host-to-device copy. The labelling columns are the time of assigning every row to its centroid after the fit, which is what the clusterer's own `gpu_threshold` is about.
+Rows are sorted by n x k. CPU and GPU are the same setting of the same data and size; the small sizes are shown with the `haystack`, the `p20-sample` and the `core` setting, the existing sizes with the grid's own defaults. GPU times include the host-to-device copy. The labelling columns are the time of assigning every row to its centroid after the fit, which is what the clusterer's own `gpu_threshold` is about.
 
 | n x k value | data | n x k | setting | GPU engine | CPU cold s | GPU cold s (end to end) | cold CPU/GPU | CPU warm s | GPU warm s (end to end) | warm CPU/GPU | labelling CPU s | labelling GPU s |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -561,24 +561,36 @@ Rows are sorted by n x k. CPU and GPU are the same setting of the same data and 
 | 3.2e4 | cohere | 1000 x 32 | haystack | `emeans-gpu-native-fp32` | 0.0185 [0.0174-0.025] | 1.88 [1.87-1.92] | x0.01 | 0.0164 [0.0159-0.0216] | 0.0391 [0.0355-0.0406] | x0.42 | 0.00095 | 0.000563 |
 | 3.2e4 | cohere | 1000 x 32 | haystack | `emeans-gpu-triton-fp32` | 0.0185 [0.0174-0.025] | 0.982 [0.97-1.02] | x0.02 | 0.0164 [0.0159-0.0216] | 0.0367 [0.0334-0.0395] | x0.45 | 0.00095 | 0.000483 |
 | 3.2e4 | cohere | 1000 x 32 | haystack | `emeans-gpu-triton-bf16` | 0.0185 [0.0174-0.025] | 0.99 [0.972-1.04] | x0.02 | 0.0164 [0.0159-0.0216] | 0.0387 [0.0342-0.0403] | x0.42 | 0.00095 | 0.00052 |
+| 3.2e4 | cohere | 1000 x 32 | p20-sample | `emeans-gpu-native-fp32` | 0.0392 [0.0384-0.0419] | 1.9 [1.88-1.97] | x0.02 | 0.037 [0.0358-0.0374] | 0.0504 [0.0473-0.052] | x0.73 | 0.000947 | 0.000591 |
+| 3.2e4 | cohere | 1000 x 32 | p20-sample | `emeans-gpu-triton-fp32` | 0.0392 [0.0384-0.0419] | 0.981 [0.971-1.03] | x0.04 | 0.037 [0.0358-0.0374] | 0.0363 [0.0354-0.0434] | x1.02 | 0.000947 | 0.000468 |
+| 3.2e4 | cohere | 1000 x 32 | p20-sample | `emeans-gpu-triton-bf16` | 0.0392 [0.0384-0.0419] | 0.989 [0.976-1.02] | x0.04 | 0.037 [0.0358-0.0374] | 0.0407 [0.0354-0.0446] | x0.91 | 0.000947 | 0.000525 |
 | 3.2e4 | random | 1000 x 32 | core | `emeans-gpu-native-fp32` | 0.0397 [0.0392-0.043] | 1.9 [1.87-1.94] | x0.02 | 0.0368 [0.0365-0.0376] | 0.0536 [0.0497-0.0562] | x0.69 | 0.001 | 0.000596 |
 | 3.2e4 | random | 1000 x 32 | core | `emeans-gpu-triton-fp32` | 0.0397 [0.0392-0.043] | 0.989 [0.969-1.01] | x0.04 | 0.0368 [0.0365-0.0376] | 0.0346 [0.0337-0.0366] | x1.06 | 0.001 | 0.000472 |
 | 3.2e4 | random | 1000 x 32 | core | `emeans-gpu-triton-bf16` | 0.0397 [0.0392-0.043] | 0.988 [0.973-1] | x0.04 | 0.0368 [0.0365-0.0376] | 0.0355 [0.0336-0.0398] | x1.04 | 0.001 | 0.000533 |
 | 3.2e4 | random | 1000 x 32 | haystack | `emeans-gpu-native-fp32` | 0.0156 [0.015-0.0272] | 1.89 [1.86-1.92] | x0.01 | 0.014 [0.0135-0.0182] | 0.0381 [0.0367-0.0401] | x0.37 | 0.00101 | 0.000602 |
 | 3.2e4 | random | 1000 x 32 | haystack | `emeans-gpu-triton-fp32` | 0.0156 [0.015-0.0272] | 0.988 [0.973-2] | x0.02 | 0.014 [0.0135-0.0182] | 0.0305 [0.0288-0.032] | x0.46 | 0.00101 | 0.000478 |
 | 3.2e4 | random | 1000 x 32 | haystack | `emeans-gpu-triton-bf16` | 0.0156 [0.015-0.0272] | 0.986 [0.969-1.01] | x0.02 | 0.014 [0.0135-0.0182] | 0.0335 [0.0297-0.0349] | x0.42 | 0.00101 | 0.000552 |
+| 3.2e4 | random | 1000 x 32 | p20-sample | `emeans-gpu-native-fp32` | 0.0363 [0.036-0.0367] | 1.88 [1.86-1.94] | x0.02 | 0.0341 [0.0337-0.0349] | 0.0491 [0.0463-0.0531] | x0.69 | 0.001 | 0.000596 |
+| 3.2e4 | random | 1000 x 32 | p20-sample | `emeans-gpu-triton-fp32` | 0.0363 [0.036-0.0367] | 0.984 [0.975-1] | x0.04 | 0.0341 [0.0337-0.0349] | 0.0309 [0.0304-0.0324] | x1.10 | 0.001 | 0.000472 |
+| 3.2e4 | random | 1000 x 32 | p20-sample | `emeans-gpu-triton-bf16` | 0.0363 [0.036-0.0367] | 0.978 [0.966-0.991] | x0.04 | 0.0341 [0.0337-0.0349] | 0.0319 [0.031-0.0364] | x1.07 | 0.001 | 0.000519 |
 | 1.0e6 | cohere | 10000 x 100 | core | `emeans-gpu-native-fp32` | 0.412 [0.404-0.42] | 2.1 [2.08-2.12] | x0.20 | 0.415 [0.401-0.435] | 0.255 [0.254-0.261] | x1.63 | 0.00767 | 0.00196 |
 | 1.0e6 | cohere | 10000 x 100 | core | `emeans-gpu-triton-fp32` | 0.412 [0.404-0.42] | 1.1 [1.07-1.11] | x0.37 | 0.415 [0.401-0.435] | 0.153 [0.151-0.167] | x2.72 | 0.00767 | 0.00193 |
 | 1.0e6 | cohere | 10000 x 100 | core | `emeans-gpu-triton-bf16` | 0.412 [0.404-0.42] | 1.09 [1.08-1.11] | x0.38 | 0.415 [0.401-0.435] | 0.151 [0.148-0.153] | x2.76 | 0.00767 | 0.00196 |
 | 1.0e6 | cohere | 10000 x 100 | haystack | `emeans-gpu-native-fp32` | 0.154 [0.146-0.169] | 1.91 [1.88-1.96] | x0.08 | 0.147 [0.145-0.162] | 0.0578 [0.0555-0.059] | x2.55 | 0.00788 | 0.00197 |
 | 1.0e6 | cohere | 10000 x 100 | haystack | `emeans-gpu-triton-fp32` | 0.154 [0.146-0.169] | 0.979 [0.964-1.22] | x0.16 | 0.147 [0.145-0.162] | 0.0291 [0.0256-0.034] | x5.07 | 0.00788 | 0.00191 |
 | 1.0e6 | cohere | 10000 x 100 | haystack | `emeans-gpu-triton-bf16` | 0.154 [0.146-0.169] | 0.969 [0.96-1.18] | x0.16 | 0.147 [0.145-0.162] | 0.0294 [0.0258-0.0305] | x5.01 | 0.00788 | 0.00196 |
+| 1.0e6 | cohere | 10000 x 100 | p20-sample | `emeans-gpu-native-fp32` | 0.316 [0.305-0.34] | 2 [1.98-2.05] | x0.16 | 0.319 [0.303-0.374] | 0.158 [0.156-0.159] | x2.03 | 0.00775 | 0.00199 |
+| 1.0e6 | cohere | 10000 x 100 | p20-sample | `emeans-gpu-triton-fp32` | 0.316 [0.305-0.34] | 0.999 [0.982-1.02] | x0.32 | 0.319 [0.303-0.374] | 0.0512 [0.0449-0.0519] | x6.23 | 0.00775 | 0.00191 |
+| 1.0e6 | cohere | 10000 x 100 | p20-sample | `emeans-gpu-triton-bf16` | 0.316 [0.305-0.34] | 1 [0.984-1.02] | x0.32 | 0.319 [0.303-0.374] | 0.0505 [0.0442-0.0518] | x6.32 | 0.00775 | 0.00193 |
 | 1.0e6 | random | 10000 x 100 | core | `emeans-gpu-native-fp32` | 0.427 [0.417-0.437] | 2.13 [2.08-2.17] | x0.20 | 0.431 [0.423-0.44] | 0.261 [0.258-0.263] | x1.65 | 0.00898 | 0.00241 |
 | 1.0e6 | random | 10000 x 100 | core | `emeans-gpu-triton-fp32` | 0.427 [0.417-0.437] | 1.1 [1.08-1.11] | x0.39 | 0.431 [0.423-0.44] | 0.149 [0.141-0.157] | x2.90 | 0.00898 | 0.00195 |
 | 1.0e6 | random | 10000 x 100 | core | `emeans-gpu-triton-bf16` | 0.427 [0.417-0.437] | 1.1 [1.08-1.11] | x0.39 | 0.431 [0.423-0.44] | 0.144 [0.135-0.153] | x3.00 | 0.00898 | 0.00202 |
 | 1.0e6 | random | 10000 x 100 | haystack | `emeans-gpu-native-fp32` | 0.155 [0.148-0.169] | 1.9 [1.88-1.94] | x0.08 | 0.148 [0.142-0.178] | 0.0584 [0.0553-0.059] | x2.54 | 0.00893 | 0.00227 |
 | 1.0e6 | random | 10000 x 100 | haystack | `emeans-gpu-triton-fp32` | 0.155 [0.148-0.169] | 0.982 [0.964-1.4] | x0.16 | 0.148 [0.142-0.178] | 0.0256 [0.0231-0.0265] | x5.81 | 0.00893 | 0.00196 |
 | 1.0e6 | random | 10000 x 100 | haystack | `emeans-gpu-triton-bf16` | 0.155 [0.148-0.169] | 0.972 [0.957-1.2] | x0.16 | 0.148 [0.142-0.178] | 0.0273 [0.0233-0.0291] | x5.44 | 0.00893 | 0.00201 |
+| 1.0e6 | random | 10000 x 100 | p20-sample | `emeans-gpu-native-fp32` | 0.341 [0.321-0.368] | 2 [1.98-2.07] | x0.17 | 0.332 [0.312-0.388] | 0.163 [0.161-0.167] | x2.03 | 0.00897 | 0.00228 |
+| 1.0e6 | random | 10000 x 100 | p20-sample | `emeans-gpu-triton-fp32` | 0.341 [0.321-0.368] | 0.999 [0.988-1.08] | x0.34 | 0.332 [0.312-0.388] | 0.0458 [0.0423-0.0491] | x7.26 | 0.00897 | 0.00196 |
+| 1.0e6 | random | 10000 x 100 | p20-sample | `emeans-gpu-triton-bf16` | 0.341 [0.321-0.368] | 0.991 [0.976-1.01] | x0.34 | 0.332 [0.312-0.388] | 0.0444 [0.0413-0.0452] | x7.47 | 0.00897 | 0.00203 |
 | 1.0e7 | cohere | 10000 x 1000 | core | `emeans-gpu-native-fp32` | 2.41 [2.26-2.63] | 2.81 [2.78-2.9] | x0.86 | 2.51 [2.29-2.57] | 0.967 [0.939-0.996] | x2.60 | 0.0643 | 0.00398 |
 | 1.0e7 | cohere | 100000 x 100 | core | `emeans-gpu-native-fp32` | 4.34 [4.23-4.42] | 4.66 [4.64-4.71] | x0.93 | 4.34 [4.24-4.4] | 2.7 [2.68-2.74] | x1.61 | 0.0771 | 0.016 |
 | 1.0e7 | cohere | 10000 x 1000 | core | `emeans-gpu-triton-fp32` | 2.41 [2.26-2.63] | 1.83 [1.77-1.87] | x1.31 | 2.51 [2.29-2.57] | 0.864 [0.853-0.944] | x2.91 | 0.0643 | 0.00434 |
@@ -591,6 +603,12 @@ Rows are sorted by n x k. CPU and GPU are the same setting of the same data and 
 | 1.0e7 | cohere | 100000 x 100 | haystack | `emeans-gpu-triton-fp32` | 0.684 [0.673-0.756] | 1.23 [1.22-1.25] | x0.56 | 0.685 [0.678-0.716] | 0.0665 [0.066-0.0667] | x10.30 | 0.0776 | 0.0161 |
 | 1.0e7 | cohere | 10000 x 1000 | haystack | `emeans-gpu-triton-bf16` | 0.489 [0.475-0.526] | 0.976 [0.956-0.994] | x0.50 | 0.484 [0.462-0.529] | 0.0304 [0.0291-0.0312] | x15.91 | 0.0582 | 0.00438 |
 | 1.0e7 | cohere | 100000 x 100 | haystack | `emeans-gpu-triton-bf16` | 0.684 [0.673-0.756] | 1.23 [1.22-1.25] | x0.56 | 0.685 [0.678-0.716] | 0.0607 [0.0604-0.062] | x11.28 | 0.0776 | 0.0163 |
+| 1.0e7 | cohere | 10000 x 1000 | p20-sample | `emeans-gpu-native-fp32` | 1.57 [1.53-1.63] | 2.05 [2.03-2.09] | x0.76 | 1.65 [1.52-1.69] | 0.206 [0.201-0.209] | x8.04 | 0.0644 | 0.00398 |
+| 1.0e7 | cohere | 100000 x 100 | p20-sample | `emeans-gpu-native-fp32` | 2.95 [2.92-3.01] | 3.32 [3.3-3.35] | x0.89 | 2.97 [2.9-3.03] | 1.35 [1.34-1.35] | x2.21 | 0.0732 | 0.0161 |
+| 1.0e7 | cohere | 10000 x 1000 | p20-sample | `emeans-gpu-triton-fp32` | 1.57 [1.53-1.63] | 1.04 [1.03-1.07] | x1.50 | 1.65 [1.52-1.69] | 0.1 [0.1-0.102] | x16.48 | 0.0644 | 0.00433 |
+| 1.0e7 | cohere | 100000 x 100 | p20-sample | `emeans-gpu-triton-fp32` | 2.95 [2.92-3.01] | 1.36 [1.35-1.37] | x2.17 | 2.97 [2.9-3.03] | 0.198 [0.198-0.199] | x14.99 | 0.0732 | 0.0162 |
+| 1.0e7 | cohere | 10000 x 1000 | p20-sample | `emeans-gpu-triton-bf16` | 1.57 [1.53-1.63] | 0.984 [0.976-1.02] | x1.59 | 1.65 [1.52-1.69] | 0.045 [0.0444-0.0456] | x36.73 | 0.0644 | 0.00437 |
+| 1.0e7 | cohere | 100000 x 100 | p20-sample | `emeans-gpu-triton-bf16` | 2.95 [2.92-3.01] | 1.31 [1.3-1.33] | x2.25 | 2.97 [2.9-3.03] | 0.158 [0.158-0.159] | x18.77 | 0.0732 | 0.0163 |
 | 1.0e7 | random | 10000 x 1000 | core | `emeans-gpu-native-fp32` | 2.39 [2.24-2.43] | 2.8 [2.78-2.86] | x0.85 | 2.42 [2.24-2.53] | 0.966 [0.943-1.01] | x2.51 | 0.0661 | 0.00438 |
 | 1.0e7 | random | 100000 x 100 | core | `emeans-gpu-native-fp32` | 4.33 [4.29-4.39] | 4.73 [4.7-4.76] | x0.92 | 4.35 [4.29-4.42] | 2.76 [2.75-2.79] | x1.58 | 0.0811 | 0.0188 |
 | 1.0e7 | random | 10000 x 1000 | core | `emeans-gpu-triton-fp32` | 2.39 [2.24-2.43] | 1.8 [1.76-1.87] | x1.33 | 2.42 [2.24-2.53] | 0.86 [0.851-0.902] | x2.82 | 0.0661 | 0.00457 |
@@ -603,6 +621,12 @@ Rows are sorted by n x k. CPU and GPU are the same setting of the same data and 
 | 1.0e7 | random | 100000 x 100 | haystack | `emeans-gpu-triton-fp32` | 0.78 [0.747-0.845] | 1.23 [1.22-1.24] | x0.63 | 0.782 [0.746-0.879] | 0.0671 [0.0668-0.0676] | x11.66 | 0.082 | 0.0166 |
 | 1.0e7 | random | 10000 x 1000 | haystack | `emeans-gpu-triton-bf16` | 0.444 [0.434-0.453] | 0.979 [0.96-0.992] | x0.45 | 0.443 [0.427-0.454] | 0.0274 [0.0271-0.0283] | x16.12 | 0.0602 | 0.0045 |
 | 1.0e7 | random | 100000 x 100 | haystack | `emeans-gpu-triton-bf16` | 0.78 [0.747-0.845] | 1.22 [1.2-1.25] | x0.64 | 0.782 [0.746-0.879] | 0.06 [0.0594-0.0606] | x13.05 | 0.082 | 0.0166 |
+| 1.0e7 | random | 10000 x 1000 | p20-sample | `emeans-gpu-native-fp32` | 1.53 [1.48-1.59] | 2.05 [2.04-2.08] | x0.74 | 1.59 [1.47-1.61] | 0.211 [0.205-0.213] | x7.56 | 0.0663 | 0.00437 |
+| 1.0e7 | random | 100000 x 100 | p20-sample | `emeans-gpu-native-fp32` | 2.99 [2.9-3.12] | 3.38 [3.35-3.41] | x0.88 | 2.99 [2.95-3.13] | 1.41 [1.4-1.41] | x2.12 | 0.0821 | 0.0189 |
+| 1.0e7 | random | 10000 x 1000 | p20-sample | `emeans-gpu-triton-fp32` | 1.53 [1.48-1.59] | 1.05 [1.03-1.07] | x1.46 | 1.59 [1.47-1.61] | 0.0985 [0.0982-0.0996] | x16.17 | 0.0663 | 0.00449 |
+| 1.0e7 | random | 100000 x 100 | p20-sample | `emeans-gpu-triton-fp32` | 2.99 [2.9-3.12] | 1.35 [1.33-1.37] | x2.21 | 2.99 [2.95-3.13] | 0.193 [0.193-0.195] | x15.45 | 0.0821 | 0.0166 |
+| 1.0e7 | random | 10000 x 1000 | p20-sample | `emeans-gpu-triton-bf16` | 1.53 [1.48-1.59] | 0.993 [0.97-1.01] | x1.54 | 1.59 [1.47-1.61] | 0.0421 [0.0411-0.0431] | x37.88 | 0.0663 | 0.00451 |
+| 1.0e7 | random | 100000 x 100 | p20-sample | `emeans-gpu-triton-bf16` | 2.99 [2.9-3.12] | 1.31 [1.3-1.33] | x2.28 | 2.99 [2.95-3.13] | 0.152 [0.151-0.152] | x19.67 | 0.0821 | 0.0167 |
 | 1.0e8 | cohere | 100000 x 1024 | (main grid) | `emeans-gpu-native-fp32` | 3.9 [3.9-3.9] | 2.62 [2.62-2.62] | x1.48 | 3.93 [3.93-3.93] | 0.478 [0.478-0.478] | x8.21 | 0.663 | 0.0356 |
 | 1.0e8 | cohere | 100000 x 1024 | (main grid) | `emeans-gpu-triton-fp32` | 3.9 [3.9-3.9] | 1.52 [1.52-1.52] | x2.56 | 3.93 [3.93-3.93] | 0.197 [0.197-0.197] | x19.96 | 0.663 | 0.0372 |
 | 1.0e8 | cohere | 100000 x 1024 | (main grid) | `emeans-gpu-triton-bf16` | 3.9 [3.9-3.9] | 1.44 [1.44-1.44] | x2.71 | 3.93 [3.93-3.93] | 0.0851 [0.0851-0.0851] | x46.15 | 0.663 | 0.0376 |
@@ -628,9 +652,11 @@ Rows are sorted by n x k. CPU and GPU are the same setting of the same data and 
 | 6.6e10 (>= 1e10) | cohere | 1000000 x 65536 | (main grid) | `emeans-gpu-triton-fp32` | 2240 [2240-2240] | 78.6 [78.6-78.6] | x28.50 | - | 77.5 [77.5-77.5] | - | - | 16.3 |
 | 6.6e10 (>= 1e10) | cohere | 1000000 x 65536 | (main grid) | `emeans-gpu-triton-bf16` | 2240 [2240-2240] | 10.5 [10.5-10.5] | x212.77 | - | 9.19 [9.19-9.19] | - | - | 15.7 |
 
+With the defaults of emeans-haystack 0.2.0 (`p20-sample` at the small sizes, the main grid above):
+
 - `emeans-gpu-native-fp32`: warm, faster than the CPU at every measured n x k from 1.0e6; not at 3.2e4. Cold, faster than the CPU at every measured n x k from 1.0e8; not at 1.0e7.
-- `emeans-gpu-triton-fp32`: warm, faster than the CPU at every measured n x k from 1.0e6; not at 3.2e4. Cold, faster than the CPU at every measured n x k from 1.0e8; not at 1.0e7.
-- `emeans-gpu-triton-bf16`: warm, faster than the CPU at every measured n x k from 1.0e6; not at 3.2e4. Cold, faster than the CPU at every measured n x k from 1.0e8; not at 1.0e7.
+- `emeans-gpu-triton-fp32`: warm, faster than the CPU at every measured n x k, from 3.2e4. Cold, faster than the CPU at every measured n x k from 1.0e7; not at 1.0e6.
+- `emeans-gpu-triton-bf16`: warm, faster than the CPU at every measured n x k from 1.0e6; not at 3.2e4. Cold, faster than the CPU at every measured n x k from 1.0e7; not at 1.0e6.
 
 Nothing was measured between n x k = 1.0e7 and 1.0e8, so the threshold between them is not located by these runs.
 
@@ -642,7 +668,7 @@ One AMD RX 9060 XT is the only GPU measured; no other GPU was tested.
 - The seeds (10 at the small sizes, 1 at the existing ones) change the fit, not the data: each size uses one fixed data sample.
 - With the same seed, sampling and k-means++ do not start from the same rows, and the CPU and the GPU may sample different rows.
 - GPU fits are not bit-reproducible: the same seed on the GPU can give another fit.
-- Warm GPU times of the spot check and of the defaults grid: the host-to-device copy added to them is the copy of the cold fit, because the copy of the warm fit was not saved. That copy is at most 24 % of a warm time in a cell (Triton BF16, 1000000 x 1024) and under 10 % in most cells, so the warm times are off by less than that wherever the warm copy was the shorter one. Cold times, objectives and the published figures of November 2026 are not affected. The recording is fixed for later runs; these cells were not rerun (owner, 2026-12-12).
+- Warm GPU times of the spot check and of the defaults grid: the host-to-device copy added to them is the copy of the cold fit, because the copy of the warm fit was not saved. That copy is at most 26 % of a warm time in a row (Triton BF16, 100000 x 100, 5 passes) and under 10 % in most rows, so the warm times are off by less than that wherever the warm copy was the shorter one. Cold times, objectives and the published figures of November 2026 are not affected. The recording is fixed for later runs; these cells were not rerun (owner, 2026-12-12).
 - Imports are outside the timer at the small sizes and inside it at the existing sizes, like the Lloyd baselines, so cold times of the two parts are not comparable with each other.
 - CPU fits at 1000 x 32 are single-threaded in emeans-core.
 - One AMD RX 9060 XT is the only GPU measured.

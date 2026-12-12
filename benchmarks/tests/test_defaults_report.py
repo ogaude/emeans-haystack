@@ -155,13 +155,16 @@ def test_existing_sizes_and_ari_columns() -> None:
 def test_threshold_states_where_gpu_wins_and_the_gap() -> None:
     records = []
     for n, k, cpu, gpu in ((1000, 32, 1.0, 5.0), (10_000, 1_000, 5.0, 4.0), (100_000, 100, 9.0, 1.0)):
-        for s in ("haystack", "core"):
+        for s in ("haystack", "p20-sample", "core"):
             for timing in ("cold", "warm"):
-                records.append(rec(CPU, s, 0, 1.0, cpu, n=n, k=k, timing=timing))
+                # The 5-pass CPU fit always wins; the sentences are about the shipped setting only.
+                cpu_s = 0.5 if s == "haystack" else cpu
+                records.append(rec(CPU, s, 0, 1.0, cpu_s, n=n, k=k, timing=timing))
                 records.append(rec(GPU, s, 0, 1.0, gpu, n=n, k=k, timing=timing))
     records.append(rec(CPU, None, 0, 1.0, 50.0, kind="main", n=100_000, k=1024))
     records.append(rec(GPU, None, 0, 1.0, 5.0, kind="main", n=100_000, k=1024))
     text = "\n".join(defaults_section(records, [], []))
+    assert "With the defaults of emeans-haystack 0.2.0" in text
     assert "faster than the CPU at every measured n x k from 1.0e7" in text
     assert "not at 3.2e4" in text
     assert "Nothing was measured between n x k = 1.0e7 and 1.0e8" in text

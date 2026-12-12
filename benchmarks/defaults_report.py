@@ -27,6 +27,7 @@ TRITON_BF16 = "emeans-gpu-triton-bf16"
 NATIVE_FP32 = "emeans-gpu-native-fp32"
 HAYSTACK = "haystack"
 CORE = "core"
+PASSES = "p20-sample"  # what emeans-haystack 0.2.0 runs by default at n x k up to 1e7
 CORE_GPU_THRESHOLD = 1e6  # emeans-core picks the GPU from this n x k on
 SMALL_WORK = 1e7  # emeans-core's own defaults change above this n x k
 MIN_SMALL_SEEDS = len(DEFAULTS_SEEDS)
@@ -529,7 +530,7 @@ def threshold_rows(rows: list[DefaultsRow], idx: Index) -> list[ThresholdRow]:
     groups = sorted({(r.data, r.n, r.k, r.kind, r.setting) for r in rows if r.method in GPU_METHODS})
     out = []
     for data, n, k, kind, setting in groups:
-        if kind == "defaults" and setting not in (HAYSTACK, CORE):
+        if kind == "defaults" and setting not in (HAYSTACK, PASSES, CORE):
             continue
         for engine in GPU_METHODS:
             gpu_cold = idx.get((data, n, k, kind, engine, setting, "cold"))
@@ -602,17 +603,23 @@ def _threshold(rows: list[DefaultsRow], idx: Index) -> list[str]:
         "### Where the GPU starts to pay",
         "",
         (
-            "Rows are sorted by n x k. CPU and GPU are the same setting of the same data and size; the small "
-            "sizes are shown with the `haystack` and the `core` setting, the existing sizes with the grid's own "
-            "defaults. GPU times include the host-to-device copy. The labelling columns are the time of assigning "
-            "every row to its centroid after the fit, which is what the clusterer's own `gpu_threshold` is about."
+            "Rows are sorted by n x k. CPU and GPU are the same setting of the same data and size; the small sizes "
+            "are shown with the `haystack`, the `p20-sample` and the `core` setting, the existing sizes with the "
+            "grid's own defaults. GPU times include the host-to-device copy. The labelling columns are the time of "
+            "assigning every row to its centroid after the fit, which is what the clusterer's own `gpu_threshold` is "
+            "about."
         ),
         "",
         *_table(header, body),
     ]
-    for engine in dict.fromkeys(r.engine for r in trows):
+    # What a fit without options runs since 0.2.0: 20 passes at the small sizes, the main grid's 5 passes above them.
+    shipped = [r for r in trows if r.setting in (PASSES, None)]
+    if shipped:
+        out.append("With the defaults of emeans-haystack 0.2.0 (`p20-sample` at the small sizes, the main grid above):")
+        out.append("")
+    for engine in dict.fromkeys(r.engine for r in shipped):
         out.append(
-            f"- `{engine}`: warm, {_from_where(trows, engine, 'warm')}. Cold, {_from_where(trows, engine, 'cold')}."
+            f"- `{engine}`: warm, {_from_where(shipped, engine, 'warm')}. Cold, {_from_where(shipped, engine, 'cold')}."
         )
     gap = _gap_sentence(trows)
     only = "One AMD RX 9060 XT is the only GPU measured; no other GPU was tested."
