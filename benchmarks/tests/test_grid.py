@@ -195,6 +195,15 @@ def test_record_schema(tmp_path: Path) -> None:
     assert records[0]["subset_rows_sha256"] is None
 
 
+def test_each_timing_records_its_own_copy_time() -> None:
+    worker = {"cold_s": 2.0, "warm_s": 1.0, "transfer_s": 0.3, "warm_transfer_s": 0.05}
+    cell = Cell("emeans-gpu-triton-bf16", "random", 1000, 32, 0, "main", None)
+    cold, warm = run_grid._records(
+        cell, status="ok", reason=None, worker=worker, scored=None, estimate_s=None, basis=None, clock=lambda: "t"
+    )
+    assert (cold["transfer_s"], warm["transfer_s"]) == (0.3, 0.05)
+
+
 def test_record_carries_subset_provenance(tmp_path: Path) -> None:
     info = {
         "data_id": "cohere@rev",

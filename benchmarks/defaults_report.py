@@ -639,6 +639,7 @@ def _notes_section(rows: list[DefaultsRow]) -> list[str]:
             "may sample different rows."
         ),
         "- GPU fits are not bit-reproducible: the same seed on the GPU can give another fit.",
+        f"- {notes.WARM_COPY_NOTE}",
         (
             "- Imports are outside the timer at the small sizes and inside it at the existing sizes, like the "
             "Lloyd baselines, so cold times of the two parts are not comparable with each other."
@@ -738,7 +739,8 @@ def check_defaults(records: list[dict[str, Any]], methods: Iterable[str], datase
     :param records: Records of the defaults grid.
     :param methods: The e-means methods the grid should have run.
     :param datasets: The data sets the grid should have run.
-    :returns: A line for each missing record and each small-size cell with fewer than 10 ok seeds; empty when complete.
+    :returns: A line for each missing record and each small-size cell that ran with fewer than 10
+        ok seeds, zero included; empty when complete.
     """
     have = {r.get("key") for r in records}
     problems = []
@@ -750,6 +752,9 @@ def check_defaults(records: list[dict[str, Any]], methods: Iterable[str], datase
     for r in records:
         if r.get("status") == "ok" and r.get("timing") == "cold" and r.get("kind") == "defaults":
             ok_seeds[(r["method"], r["data"], r["n"], r["k"], r.get("setting"))].add(r["seed"])
+            continue
+        if r.get("timing") == "cold" and r.get("kind") == "defaults":
+            ok_seeds.setdefault((r["method"], r["data"], r["n"], r["k"], r.get("setting")), set())  # no ok seed yet
     for key, seeds in sorted(ok_seeds.items(), key=lambda kv: str(kv[0])):
         if len(seeds) < MIN_SMALL_SEEDS:
             problems.append(f"fewer than {MIN_SMALL_SEEDS} seeds ({len(seeds)}) for ok defaults cell: {key}")

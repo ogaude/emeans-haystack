@@ -234,6 +234,14 @@ REVIVAL_NOTE = (
     "centroid was measured. The package keeps 0.1 (owner, 2026-12-12)."
 )
 
+WARM_COPY_NOTE = (
+    "Warm GPU times of the spot check and of the defaults grid: the host-to-device copy added to them is the copy of "
+    "the cold fit, because the copy of the warm fit was not saved. That copy is at most 24 % of a warm time in a cell "
+    "(Triton BF16, 1000000 x 1024) and under 10 % in most cells, so the warm times are off by less than that wherever "
+    "the warm copy was the shorter one. Cold times, objectives and the published figures of November 2026 are not "
+    "affected. The recording is fixed for later runs; these cells were not rerun (owner, 2026-12-12)."
+)
+
 SPOT_CHECK_CUTS: tuple[tuple[str, str, str], ...] = (
     (
         (

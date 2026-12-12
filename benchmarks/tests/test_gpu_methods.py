@@ -308,9 +308,11 @@ def test_worker_cold_time_subtracts_assign_and_transfer(
     clock = iter([0.0, 10.0, 10.0, 30.0])
     monkeypatch.setattr(worker.time, "perf_counter", lambda: next(clock))
     cold = {"train_seconds": 0.1, "assign_ns": 2_000_000_000, "transfer_ns": transfer_ns}
-    warm = {"train_seconds": 0.1, "assign_ns": 4_000_000_000, "transfer_ns": transfer_ns}
+    warm_ns = None if transfer_ns is None else 50_000_000
+    warm = {"train_seconds": 0.1, "assign_ns": 4_000_000_000, "transfer_ns": warm_ns}
     rec = _run_worker_in_process(monkeypatch, capsys, tmp_path, "emeans-gpu-triton-bf16", cold, warm)
     extra = (transfer_ns or 0) / 1e9
     assert rec["cold_s"] == pytest.approx(10.0 - 2.0 - extra)
-    assert rec["warm_s"] == pytest.approx(20.0 - 4.0 - extra)
+    assert rec["warm_s"] == pytest.approx(20.0 - 4.0 - (warm_ns or 0) / 1e9)
+    assert rec["warm_transfer_s"] == (None if warm_ns is None else pytest.approx(0.05))
     assert rec["transfer_s"] == (None if transfer_ns is None else pytest.approx(0.25))

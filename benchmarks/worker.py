@@ -177,6 +177,9 @@ def main() -> int:
         warm_s -= _fit_overhead_seconds(warm_result.info)
     transfer_ns = result.info.get("transfer_ns")
     transfer_s = transfer_ns / 1e9 if transfer_ns is not None else None
+    # The warm fit has its own copy: the reports add each copy back to the time it was subtracted from.
+    warm_transfer_ns = warm_result.info.get("transfer_ns") if warm_result is not None else None
+    warm_transfer_s = warm_transfer_ns / 1e9 if warm_transfer_ns is not None else None
     if "train_seconds" in result.info:
         info["train_seconds_cold"] = result.info.get("train_seconds")
         info["train_seconds_warm"] = warm_result.info.get("train_seconds") if warm_result is not None else None
@@ -221,6 +224,7 @@ def main() -> int:
         "warm_s": warm_s,
         "warm_status": warm_status,
         "transfer_s": transfer_s,
+        "warm_transfer_s": warm_transfer_s,
         "backend": result.info.get("backend", method.engine),
         "precision": result.info.get("precision_used", "fp32"),
         "centroids_path": str(path),

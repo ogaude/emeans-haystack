@@ -187,5 +187,15 @@ def spot_check_section(published: Sequence[dict[str, Any]], spot: Sequence[dict[
                 line += f"; {timing} time, median factor {_spread(values[timing], '.2f')}"
         out.append(line + ".")
     out += [line for line in (_lloyd_line(published, spot), _native_line(spot, published)) if line]
-    out += ["", notes.SPOT_CHECK_NOTE, "", notes.NATIVE_SLOWDOWN_NOTE, "", notes.REVIVAL_NOTE, ""]
+    out += [
+        "",
+        notes.SPOT_CHECK_NOTE,
+        "",
+        notes.WARM_COPY_NOTE,
+        "",
+        notes.NATIVE_SLOWDOWN_NOTE,
+        "",
+        notes.REVIVAL_NOTE,
+        "",
+    ]
     return out

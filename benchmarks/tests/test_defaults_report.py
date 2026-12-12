@@ -205,6 +205,17 @@ def test_check_defaults_lists_missing_and_few_seeds() -> None:
     assert any("fewer than 10 seeds (9)" in p and "'core'" in p for p in problems)
 
 
+def test_check_defaults_reports_a_cell_whose_seeds_all_failed() -> None:
+    records = []
+    for cell in defaults_grid([CPU], ["random"], seeds=range(10), sizes=((1000, 32),)):
+        for timing in ("cold", "warm"):
+            record = rec(CPU, cell.setting, cell.seed, 1.0, 1.0, timing=timing, data="random")
+            records.append(dict(record, status="failed") if cell.setting == "core" else record)
+    few = [p for p in check_defaults(records, [CPU], ["random"]) if "fewer than" in p]
+    assert len(few) == 1
+    assert "fewer than 10 seeds (0)" in few[0] and "'core'" in few[0]
+
+
 def test_check_defaults_reports_everything_when_empty() -> None:
     problems = check_defaults([], [CPU], ["random"])
     assert len(problems) == 2 * 10 * 4 * 4  # cold and warm, 10 seeds, 4 settings, 4 sizes

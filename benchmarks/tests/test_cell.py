@@ -17,7 +17,8 @@ from score import score
 HERE = Path(__file__).resolve().parent.parent
 KEYS = {
     "method", "data", "n", "d", "k", "seed", "passes_requested", "passes_used", "cold_s", "warm_s",
-    "warm_status", "transfer_s", "backend", "precision", "centroids_path", "info", "versions", "host", "data_info",
+    "warm_status", "transfer_s", "warm_transfer_s", "backend", "precision", "centroids_path", "info", "versions",
+    "host", "data_info",
 }  # fmt: skip
 
 

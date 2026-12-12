@@ -1,6 +1,6 @@
 # Benchmark results
 
-Generated 2026-12-12T16:11:28+00:00.
+Generated 2026-12-12T16:49:34+00:00.
 - host: rx9060xt
 - CPU: Intel(R) Core(TM) Ultra 5 225
 - cores: 10
@@ -306,6 +306,8 @@ The published records above (and the pass sweep) were made with older versions, 
 - Native FP32 is faster than Triton FP32 (warm, end to end) in 3 of the 8 rerun cells (100000 x 65536, 1000000 x 16384, 1000000 x 65536); in the published records of the same cells and seeds it was 5.
 
 Between the two runs the package moved from its own e-means backend to emeans-core, faiss-cpu went from 1.16.0 to 1.16.1 and `emeans-rocm` from 0.2.6 to 0.2.16. A difference on the GPU can therefore come from the new `emeans-rocm` version as well as from the move to emeans-core; the table does not separate them. The lower objective at 100000 x 65536 on the CPU comes from faiss-cpu 1.16.1, which places revived centroids differently: a direct faiss run with the same start and the same `unused_threshold=0.1` gives the same objective as the rerun. That cell has about 1.5 rows per centroid, where revival matters most. The CPU times are mostly shorter than the published ones, most at k = 1024; the cause was not looked into.
+
+Warm GPU times of the spot check and of the defaults grid: the host-to-device copy added to them is the copy of the cold fit, because the copy of the warm fit was not saved. That copy is at most 24 % of a warm time in a cell (Triton BF16, 1000000 x 1024) and under 10 % in most cells, so the warm times are off by less than that wherever the warm copy was the shorter one. Cold times, objectives and the published figures of November 2026 are not affected. The recording is fixed for later runs; these cells were not rerun (owner, 2026-12-12).
 
 Native FP32 is slower on the current versions, most at small k. The cause is faiss-cpu 1.16.1, not emeans-core: direct faiss calls without emeans-core show it too (warm, 1.16.0 -> 1.16.1: 0.27 -> 0.45 s at 100000 x 1024, 2.45 -> 4.28 s at 1000000 x 1024, 5.74 -> 7.67 s at 1000000 x 4096). faiss 1.16.1 keeps statistics for placing revived centroids, which costs a second accumulation per batch on the plain PyTorch path; with that tracking switched off, 1.16.1 was as fast as 1.16.0 (1000000 x 1024 and x 16384). In return the objective was 0.05 % and 0.10 % lower at those two sizes (one seed). The Triton kernels do this in one step and did not slow down the same way.
 
@@ -640,6 +642,7 @@ One AMD RX 9060 XT is the only GPU measured; no other GPU was tested.
 - The seeds (10 at the small sizes, 1 at the existing ones) change the fit, not the data: each size uses one fixed data sample.
 - With the same seed, sampling and k-means++ do not start from the same rows, and the CPU and the GPU may sample different rows.
 - GPU fits are not bit-reproducible: the same seed on the GPU can give another fit.
+- Warm GPU times of the spot check and of the defaults grid: the host-to-device copy added to them is the copy of the cold fit, because the copy of the warm fit was not saved. That copy is at most 24 % of a warm time in a cell (Triton BF16, 1000000 x 1024) and under 10 % in most cells, so the warm times are off by less than that wherever the warm copy was the shorter one. Cold times, objectives and the published figures of November 2026 are not affected. The recording is fixed for later runs; these cells were not rerun (owner, 2026-12-12).
 - Imports are outside the timer at the small sizes and inside it at the existing sizes, like the Lloyd baselines, so cold times of the two parts are not comparable with each other.
 - CPU fits at 1000 x 32 are single-threaded in emeans-core.
 - One AMD RX 9060 XT is the only GPU measured.

@@ -127,6 +127,14 @@ def test_check_completeness() -> None:
     assert any("fewer than 3 seeds" in p for p in problems)
 
 
+@pytest.mark.parametrize(("status", "n_problems"), [("failed", 1), ("timed_out", 1), ("skipped", 0)])
+def test_check_reports_a_row_whose_seeds_all_failed(status: str, n_problems: int) -> None:
+    records = [rec("emeans-cpu", seed, None, None, timing="cold", status=status) for seed in range(3)]
+    problems = check(records, [], min_seeds=3)
+    assert len(problems) == n_problems
+    assert all("fewer than 3 seeds (0)" in p for p in problems)
+
+
 def test_sweep_table() -> None:
     records = []
     for passes in (1.0, 2.0):
@@ -490,6 +498,15 @@ def test_version_comparison() -> None:
     assert "| yes | yes |" in text
     assert "matches 0.2.5 within seed noise" in text
     assert "0 of 4 variant drift_gap medians differ" in text
+
+
+def test_version_comparison_with_a_failed_precision_variant() -> None:
+    old, new = _version_records(100.0)
+    broken = prec(0)
+    broken["variants"]["fp16"] = {"status": "failed", "error": "boom"}
+    text = "\n".join(report.version_comparison(new, old, [broken], [prec(0)], [_ari()]))
+    assert "- bf16: median share of documents" in text
+    assert "- fp16: median share of documents" not in text
 
 
 def test_version_comparison_missing_ari_shows_dash() -> None:

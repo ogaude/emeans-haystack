@@ -501,7 +501,7 @@ def _records(
                 "assign_seconds": info.get(f"assign_seconds_{timing}") if status == "ok" else None,
                 "imports_timed": cell.setting is None,
                 "seconds": seconds,
-                "transfer_s": w.get("transfer_s"),
+                "transfer_s": w.get("warm_transfer_s" if timing == "warm" else "transfer_s"),
                 "objective": (scored or {}).get("objective"),
                 "objective_sum": (scored or {}).get("objective_sum"),
                 "status": rec_status,

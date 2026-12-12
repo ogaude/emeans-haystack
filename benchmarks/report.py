@@ -1834,8 +1834,10 @@ def version_comparison(
             f"variant drift_gap medians differ by more than {DRIFT_DIFF} between the versions."
         )
         for v in REDUCED:
-            old_s = [a["variants"][v]["share_same_cluster"] for a, _ in p_pairs if v in a["variants"]]
-            new_s = [b["variants"][v]["share_same_cluster"] for _, b in p_pairs if v in b["variants"]]
+            # A variant whose fit failed is present without this key.
+            both = [(a["variants"].get(v, {}), b["variants"].get(v, {})) for a, b in p_pairs]
+            old_s = [a["share_same_cluster"] for a, _ in both if "share_same_cluster" in a]
+            new_s = [b["share_same_cluster"] for _, b in both if "share_same_cluster" in b]
             if old_s and new_s:
                 out.append(
                     f"- {v}: median share of documents in the same cluster as FP32, 0.2.5 "
@@ -2032,7 +2034,7 @@ def check(records: list[dict[str, Any]], expected_cells: Iterable[Cell], min_see
 
     :param records: Records as written by `run_grid`.
     :param expected_cells: Cells the full grid should have covered.
-    :param min_seeds: Minimum ok seeds for any (cell, method) that has ok records.
+    :param min_seeds: Minimum ok seeds for any (cell, method) that has ok, failed or timed-out records.
     :returns: Problems found; empty when complete.
     """
     have = {r.get("key") for r in records}
@@ -2041,6 +2043,9 @@ def check(records: list[dict[str, Any]], expected_cells: Iterable[Cell], min_see
     for r in records:
         if r.get("status") == "ok" and r.get("timing") == "cold":
             ok_seeds[(r["method"], r["data"], r["n"], r["k"], r["kind"], r.get("passes_requested"))].add(r["seed"])
+        elif r.get("status") in ("failed", "timed_out") and r.get("timing") == "cold":
+            # A row whose seeds all failed is a problem too; a row skipped by the time cap is a listed cut.
+            ok_seeds.setdefault((r["method"], r["data"], r["n"], r["k"], r["kind"], r.get("passes_requested")), set())
     for cell in expected_cells:
         for timing in ("cold", "warm"):
             if f"{cell.key}|{timing}" not in have:
