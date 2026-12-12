@@ -140,8 +140,13 @@ def test_speed_jsonl_holds_only_lloyd_records_and_every_emeans_record_names_its_
             assert (r.get("versions") or {}).get("emeans_core"), f"no emeans_core in {r['key']}"
 
 
-# Methods whose defaults-grid records are measured; 07-07 adds the GPU methods.
-DEFAULTS_DONE = ("emeans-cpu",)
+# Methods whose defaults-grid records are measured, with the hatch env and engine label of their records.
+DEFAULTS_DONE = ("emeans-cpu", "emeans-gpu-native-fp32", "emeans-gpu-triton-fp32", "emeans-gpu-triton-bf16")
+GPU_ORIGIN = {
+    "emeans-gpu-native-fp32": ("bench-gpu", "faiss-cpu 1.16.1", "gpu-pytorch", "fp32"),
+    "emeans-gpu-triton-fp32": ("bench-gpu-fork", "emeans-rocm 0.2.16", "gpu-triton", "fp32"),
+    "emeans-gpu-triton-bf16": ("bench-gpu-fork", "emeans-rocm 0.2.16", "gpu-triton", "bf16"),
+}
 DEFAULTS_SIZES = {(1_000, 32), (10_000, 100), (10_000, 1_000), (100_000, 100)}
 SETTING_RECIPES = {"haystack": (5.0, "sample"), "p20-sample": (20.0, "sample"), "p5-kpp": (5.0, "k-means++")}
 
@@ -184,13 +189,35 @@ def test_defaults_runs_stayed_inside_07_to_23_local_time() -> None:
             assert 7 <= datetime.fromisoformat(r["timestamp"]).astimezone(CET).hour < 23, r["key"]
 
 
-def test_speed_jsonl_holds_the_cpu_spot_check_on_emeans_core_0_2_6() -> None:
-    rows = [r for r in _load("speed.jsonl") if (r.get("versions") or {}).get("emeans_core") == "0.2.6"]
-    assert len(rows) == 16
-    assert {(r["method"], r["data"], r["seed"], r["kind"]) for r in rows} == {("emeans-cpu", "cohere", 0, "main")}
-    assert {(r["n"], r["k"]) for r in rows} == {
-        (n, k) for n in (100_000, 1_000_000) for k in (1024, 4096, 16384, 65536)
-    }
+def _spot_check() -> list[dict[str, Any]]:
+    return [r for r in _load("speed.jsonl") if (r.get("versions") or {}).get("emeans_core") == "0.2.6"]
+
+
+def test_speed_jsonl_holds_the_spot_check_of_every_method_on_emeans_core_0_2_6() -> None:
+    rows = _spot_check()
+    assert len(_load("speed.jsonl")) == 294 + 64
+    assert Counter(r["method"] for r in rows) == dict.fromkeys(DEFAULTS_DONE, 16)
+    assert len({r["key"] for r in rows}) == 64
+    assert {(r["data"], r["seed"], r["kind"]) for r in rows} == {("cohere", 0, "main")}
+    sizes = {(n, k) for n in (100_000, 1_000_000) for k in (1024, 4096, 16384, 65536)}
+    for method in DEFAULTS_DONE:
+        assert {(r["n"], r["k"]) for r in rows if r["method"] == method} == sizes, method
     assert all(r["status"] == "ok" for r in rows if r["timing"] == "cold")
     assert all(r["init_used"] == "given" for r in rows if r["status"] == "ok")
     assert all(7 <= datetime.fromisoformat(r["timestamp"]).astimezone(CET).hour < 23 for r in rows)
+
+
+def test_gpu_records_ran_on_the_engine_their_method_names() -> None:
+    rows = [r for r in _load("defaults.jsonl") + _spot_check() if r["method"] in GPU_ORIGIN]
+    assert len(rows) == 3 * (640 + 16)
+    for r in rows:
+        assert (r["env"], _source(r), r["backend"], r["precision"]) == GPU_ORIGIN[r["method"]], r["key"]
+
+
+def test_emeans_core_records_have_one_package_version_per_env() -> None:
+    versions: dict[str, set[str]] = {}
+    for r in _load("defaults.jsonl") + _spot_check():
+        assert not (_source(r) or "").startswith("mixed"), r["key"]
+        versions.setdefault(r["env"], set()).add(r["versions"]["emeans_haystack"])
+    assert set(versions) == {"bench-cpu", "bench-gpu", "bench-gpu-fork"}
+    assert all(len(v) == 1 for v in versions.values()), versions
