@@ -2,11 +2,11 @@
 
 A [Haystack](https://haystack.deepset.ai) 3.x integration that exposes e-means as three components: a fitter that
 trains it on document embeddings and saves a model, a clusterer that assigns a `cluster_id` to documents, and a
-query-time ranker that keeps the best document of each cluster. e-means is a clustering algorithm from Meta FAIR
-([paper](https://arxiv.org/abs/2611.09501)) that ships in faiss as `faiss.contrib.e_means`.
+query-time ranker that keeps the best document of each cluster. e-means is Meta FAIR's mini-batch k-means
+([paper](https://arxiv.org/abs/2611.09501)), shipped in faiss as `contrib/e_means`. Lloyd's k-means, the classic
+algorithm, appears in this repository only as the baseline in the benchmarks.
 
-e-means is a different algorithm from k-means. Lloyd's k-means appears in this repository only as the baseline in the
-benchmarks.
+Status: beta (0.1.3). See also my other [e-means repositories](https://github.com/ogaude?tab=repositories&q=e-means).
 
 The package lives in [`integrations/emeans/`](integrations/emeans/README.md), and its README is the per-package
 reference. It is kept identical to what would be contributed to haystack-core-integrations (see

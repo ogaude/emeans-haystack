@@ -119,9 +119,9 @@ below follow the template as fetched on 2026-11-26.
 
 ### Summary and motivation
 
-e-means is a clustering algorithm from Meta FAIR ([arXiv 2611.09501](https://arxiv.org/abs/2611.09501)) that ships in
-faiss as `faiss.contrib.e_means` since faiss v1.16.0 (`faiss-cpu` 1.16.0 on PyPI, 2026-11-10). It is a different
-algorithm from Lloyd's k-means; Lloyd's k-means appears only as the benchmark baseline.
+e-means is Meta FAIR's mini-batch k-means ([paper](https://arxiv.org/abs/2611.09501)), shipped in faiss as
+`contrib/e_means` since faiss v1.16.0 (`faiss-cpu` 1.16.0 on PyPI, 2026-11-10). Lloyd's k-means, the classic algorithm,
+appears only as the benchmark baseline.
 
 The proposed integration, `emeans-haystack`, has three components:
 

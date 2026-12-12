@@ -51,7 +51,7 @@ Generated 2026-12-12T16:11:28+00:00.
 - The small sizes of the defaults section seed themselves (no shared start), run 10 seeds per cell and have no Lloyd baseline.
 - Time cap: a cell whose probe estimate exceeds the cap is listed as `not run: est. X h`, never dropped; a worker past its hard timeout is listed as `timed out after X h`.
 - 100k x 65536 is degenerate: about 1.5 points per centroid.
-- Lloyd's k-means is the baseline here; e-means is not k-means.
+- Lloyd's k-means is the baseline here; e-means is a mini-batch k-means.
 - Marks are computed from the data. `GPU does not help`: the best GPU e-means end-to-end median is not below the CPU e-means median. `CPU e-means wins`: CPU e-means is strictly faster than every other method (GPU end-to-end) and its objective is within OBJECTIVE_TOLERANCE = 0.005 (0.5 %) of the best Lloyd median. A `(cold)` suffix means the cold timings were compared.
 
 ## Passes to the same objective
