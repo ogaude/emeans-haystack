@@ -35,8 +35,8 @@ dedicated check.
 | Name is `PREFIX-haystack` | CONTRIBUTING "Create a new integration" | Done | package `emeans-haystack`, folder `integrations/emeans/` |
 | Scaffold creates the integration folder, workflow, `labeler.yml` entry, `CI_coverage_comment.yml` entry and root README row | CONTRIBUTING, `scripts/create_new_integration.py` | Done for folder and workflow (by hand); the three monorepo edits are Todo-on-move | `.github/workflows/emeans.yml`; see "Monorepo edits on the move" |
 | Use Hatch only; never run `python` or `pip` directly | AGENTS "Environment" | Done | every command in the CI workflow and the docs goes through `hatch run` |
-| Versioning by git tag `integrations/<name>-v<version>`; only maintainers release | AGENTS "Versioning" | Done | `tag-pattern` and `git_describe_command` in `pyproject.toml`; upstream maintainers release, the 0.1.0 and 0.1.1 tags live only in this repository |
-| Changelog is auto-generated, not edited by hand | AGENTS "Changelogs" | Todo-on-move | `integrations/emeans/CHANGELOG.md` has hand-written 0.1.0, 0.1.1 and 0.1.2 entries; upstream generates the changelog on release, so drop or replace the hand entries in the upstream copy |
+| Versioning by git tag `integrations/<name>-v<version>`; only maintainers release | AGENTS "Versioning" | Done | `tag-pattern` and `git_describe_command` in `pyproject.toml`; upstream maintainers release; the tags 0.1.0 to 0.1.3 live only in this repository (0.1.2 was the first PyPI release) |
+| Changelog is auto-generated, not edited by hand | AGENTS "Changelogs" | Todo-on-move | `integrations/emeans/CHANGELOG.md` has hand-written entries, 0.1.0 to 0.2.0; upstream generates the changelog on release, so drop or replace the hand entries in the upstream copy |
 | Target Haystack 3.x; create clients and models in `warm_up()`; keep `__init__` light | AGENTS "API Design" | Reviewer to confirm | `EmeansDocumentClusterer.warm_up()` loads the saved model; the fitter and the ranker hold no model, but a reviewer should confirm the split |
 | Keep `to_dict()`/`from_dict()` symmetric with `__init__`; build on `default_to_dict`/`default_from_dict` | AGENTS "API Design" | Done | `to_dict`/`from_dict` on all three components; round-trip tests in `integrations/emeans/tests/` |
 | Add async APIs only for native async I/O | AGENTS "API Design" | Done | no `run_async` anywhere; the components are CPU/GPU compute, not async I/O |
@@ -44,19 +44,43 @@ dedicated check.
 | `pydoc/config_docusaurus.yml` lists the public modules | AGENTS "Documentation" | Done | three modules, see below |
 | Every source and test file starts with the SPDX/Apache-2.0 header; `LICENSE.txt` carries real year and holder | AGENTS "Documentation" | Done here, Todo-on-move for the holder | SPDX header on every tracked `.py`; `LICENSE.txt` holder is `ogaude`, upstream copies `Copyright 2023-present deepset GmbH` (see differences) |
 | `pyproject.toml` aligned with `scripts/utils/templates/pyproject.toml`: real `authors`, `description`, `keywords`, Python metadata matching tested versions, docs env, shared Ruff config with test-only ignores, markers with `--strict-markers`, every importable package in the `types` env | AGENTS "Config" | Done, with the deltas listed below | `integrations/emeans/pyproject.toml`; `keywords = []` is empty: Todo-on-move, add keywords |
-| Dependencies: only directly used, explicit minimums, no upper bounds unless required | AGENTS "Dependencies" | Done | `haystack-ai>=3.5`, `faiss-cpu>=1.16.0`, `numpy>=2.0`, `packaging>=22`. `numpy>=2.0` is not the faiss integration's `numpy<2` pin: faiss-cpu 1.16.0 imports `numpy._core`, which exists only in numpy 2.x, and the lowest-direct run proves numpy 2.0.0 works |
+| Dependencies: only directly used, explicit minimums, no upper bounds unless required | AGENTS "Dependencies" | Done, with one upper bound to explain | `haystack-ai>=3.5`, `emeans-core>=0.2.2,<0.3`, `numpy>=2.0`. emeans-core brings `faiss-cpu>=1.16.0,<2`; the reason for its `<0.3` bound is under "Dependency risk". `numpy>=2.0` is not the faiss integration's `numpy<2` pin: faiss-cpu 1.16.0 imports `numpy._core`, which exists only in numpy 2.x, and the lowest-direct run proves numpy 2.0.0 works |
 | Workflows pin `uses:` to full commit SHAs | AGENTS "Config" | Done | `checkout` and `setup-python` pinned to the same SHAs as the live scaffold template (v7.0.1, v7.1.0) |
 | Workflows test the min and max supported Python on every supported OS | AGENTS "Config" | Todo-on-move (reviewer to confirm) | Linux only, Python 3.11 and 3.15. e-means in faiss-cpu is only verified on Linux. The scaffold template has Windows/macOS paths; maintainers decide whether a Linux-only matrix is accepted, as the faiss integration does |
 | Keep `integrations/*/README.md` minimal and template-aligned; link to canonical docs | AGENTS "Documentation" | Todo-on-move | our README has install, GPU, quick start and benchmark sections; the template/pyversity README is badges, two links and Contributing. Move the content to the integration docs page |
 | Haystack-style docstrings: summary line, `:param`, `:returns:`, `:raises:`, `### Usage example` | AGENTS "Documentation" | Reviewer to confirm | public components have docstrings; not audited line by line against this rule |
 | Update `Document`s with `dataclasses.replace(...)`, never in place | AGENTS "Code Style" | Todo | the clusterer uses `replace`; `tests/test_ranker.py` and others set `doc.score` in place when building fixtures. Switch the fixtures to `replace(...)` before contributing |
 | Log with `from haystack import logging` and `{placeholder}` templates | AGENTS "Code Style" | Reviewer to confirm | not audited |
-| Import required dependencies at module top; lazy or `try` imports only for optional dependencies | AGENTS "General" | Done | only `torch`, `emeans_rocm` and `faiss.contrib.e_means` internals are imported lazily, all in `_backend.py`; importing the package never imports torch |
+| Import required dependencies at module top; lazy or `try` imports only for optional dependencies | AGENTS "General" | Done | `emeans_core` is imported at the top of the modules that use it; emeans-core itself loads faiss, `torch` and `emeans_rocm` on first use. Importing the package never imports torch |
 | Raise `TypeError` for wrong types, `ValueError` for invalid values | AGENTS "General" | Reviewer to confirm | not audited |
-| Tests organised per component, parametrized duplicates, no one-off files | AGENTS "Testing" | Reviewer to confirm | tests are one file per component plus backend/model/conformance files |
+| Tests organised per component, parametrized duplicates, no one-off files | AGENTS "Testing" | Reviewer to confirm | one file per component (`test_fitter.py`, `test_clusterer.py`, `test_ranker.py`), plus `test_engine.py`, `test_model.py`, `test_gpu.py`, `test_import_no_torch.py`, `test_parity_0_1_3.py`, `test_quickstart.py`, `test_quickstart_integration.py`, `test_readme.py`, `test_release_metadata.py` and `test_conformance.py` |
 | Sort the README integrations table alphabetically | AGENTS "Documentation" | Todo-on-move | `emeans-haystack` goes between `elasticsearch-haystack` and `faiss-haystack` |
 | Community contributors may have only one open PR at a time; check `gh pr list --author @me` first | CONTRIBUTING, AGENTS "Pull Requests" | Todo-on-move | planning note; check before opening anything |
-| Contributor authored 100 % of the content, has the rights, and agrees the content may be provided under the project license | CONTRIBUTING | Todo-on-move | state it in the proposal (draft below); emeans-rocm is a separate MIT package by the same author and is only an optional runtime dependency |
+| Contributor authored 100 % of the content, has the rights, and agrees the content may be provided under the project license | CONTRIBUTING | Todo-on-move | state it in the proposal (draft below); emeans-core (required) and emeans-rocm (optional) are separate MIT packages by the same author |
+
+## Dependency risk: emeans-core and emeans-rocm
+
+`emeans-core` (required) and `emeans-rocm` (only through the `[rocm]` extra) are personal packages with one maintainer,
+the author of this integration. Reviewers may not accept a core integration that depends on them.
+
+What rests on emeans-core: choosing the CPU or GPU backend, fitting, assigning documents, and preparing the vectors
+(checks and normalisation). If it stopped being maintained, the integration would stay on its last release, with no new
+faiss or PyTorch support.
+
+- The tests also patch two private functions of emeans-core (`_select.detect_environment`, `_backend._fit_gpu`), so a new
+  emeans-core release can break the tests without breaking users.
+- The bound `<0.3` is deliberate: from emeans-core 0.3, `device="cuda"` is to mean an NVIDIA GPU only. This package maps
+  its own deprecated `"cuda"` to `"gpu"` before calling emeans-core, so the bound can be raised after a check.
+
+Fallback if reviewers reject the dependency:
+
+1. Bring back the in-package engine from tag `integrations/emeans-v0.1.3`: `_backend.py` (Apache-2.0), with `faiss-cpu`
+   and `packaging` as direct dependencies again. The `[rocm]` extra then has to name emeans-rocm itself, or go.
+2. Write again in the package what 0.2.0 added on top of it: the `init` parameter with k-means++, the `nepochs=None` rule,
+   the device names `gpu` and `rocm`, the CPU fallback after a failed GPU fit, and the keys `rung`, `engine` and
+   `fallback_code`.
+
+Alternative: do not move the integration, and keep `emeans-haystack` as a standalone community package.
 
 ## Monorepo edits on the move
 
@@ -106,8 +130,8 @@ must include them. Formats below are from the 2026-11-26 fetch.
 | README length against the minimal-README expectation | `integrations/emeans/README.md` | reduce to badges, integration page, changelog and Contributing (pyversity pattern); move installation, GPU and benchmark text to the integration docs page; `tests/test_readme.py` must change with it (see its row) |
 | `tests/test_readme.py` checks README content: it runs the `## Quick Start` block, sha256-locks the `## Benchmarks` section (`BENCHMARKS_SHA256`), and requires `## Citation`, `## License` and the `numpy>=2.0` text. The two README rows above (the RESULTS.md link, the minimal README) break every test in it | `integrations/emeans/tests/test_readme.py` | change it in the same commit as the README. If only the RESULTS.md link changes, update `BENCHMARKS_SHA256` to the new section's hash. When the README is reduced, delete the file, or move the Quick Start exec and the citation checks to wherever the moved text lives (the integration docs page) |
 | `.github/workflows/publish.yml` publishes this repository to TestPyPI and PyPI through Trusted Publishing | `.github/workflows/publish.yml` | personal-repo-only: not part of the upstream move, because upstream has its own release process. Do not copy it into haystack-core-integrations |
-| `CHANGELOG.md` hand-written 0.1.0, 0.1.1 and 0.1.2 entries | `integrations/emeans/CHANGELOG.md` | generated upstream; drop or replace the hand entries on the move |
-| Version tags `integrations/emeans-v0.1.0`, `-v0.1.1` and `-v0.1.2` exist only in this repository (0.1.2 is the first PyPI release) | git | upstream maintainers release; nothing to move |
+| `CHANGELOG.md` hand-written entries, 0.1.0 to 0.2.0 | `integrations/emeans/CHANGELOG.md` | generated upstream; drop or replace the hand entries on the move |
+| Version tags `integrations/emeans-v0.1.0` to `-v0.1.3` exist only in this repository (0.1.2 is the first PyPI release) | git | upstream maintainers release; nothing to move |
 | `keywords = []` | `pyproject.toml` | add relevant keywords (scaffold next step 6) |
 | In-place `.score` mutation in test fixtures | `tests/` | switch to `dataclasses.replace` (see checklist) |
 
@@ -161,21 +185,25 @@ All numbers fetched 2026-11-26.
   `EmeansDocumentClusterer.run(documents)` returns the documents with `meta["cluster_id"]`.
   `EmeansClusterRanker.run(documents, top_k)` returns the best document per cluster by score, at most `top_k`.
 - **Model file.** A `.npz` file loaded with `allow_pickle=False`; loading never executes code.
-- **Devices.** CPU always works through `faiss-cpu`. A GPU is used only when PyTorch is installed (`[gpu]` extra on NVIDIA);
+- **Devices.** `device` is `"auto"`, `"cpu"`, `"gpu"` (any GPU) or `"rocm"` (AMD only); `"cuda"` is a deprecated alias of
+  `"gpu"`. CPU always works through `faiss-cpu`, which emeans-core installs. A GPU is used only when PyTorch is installed (`[gpu]` extra on NVIDIA);
   importing the package never imports PyTorch. On AMD, the optional, separate `emeans-rocm` package (MIT, same author as
   this proposal) provides Triton kernels; it comes only with the `[rocm]` extra, which is `emeans-core[rocm]`.
   emeans-core sets the supported range of emeans-rocm releases, `>=0.2.5,<0.3`. A release outside that range is not used: GPU fits run on the stock
   faiss-cpu e-means engine (on AMD in native FP32, `stats["backend"]` `"gpu-pytorch"`), a warning (once per process)
   names the installed version and the range, and `stats["emeans_source"]` is `"faiss-cpu <version>"`. A source checkout
-  of emeans-rocm on the path (not the installed wheel) has no checkable version and is used as is.
+  of emeans-rocm on the path is used as is only when no emeans-rocm distribution is installed.
 - **Dependencies.** `haystack-ai>=3.5`, `emeans-core>=0.2.2,<0.3` (brings `faiss-cpu>=1.16.0`), `numpy>=2.0`.
+  emeans-core is a personal MIT package by the same author as this proposal; see "Dependency risk" above for the
+  fallback without it.
 - **Non-goals.** No query-time clustering, no `run_async`, no CLI, no own configuration file or environment
   variables.
 - **Benchmarks.** The claim is fewer passes, not speed: e-means needs fewer passes than Lloyd's k-means to reach the
-  same objective in all 5 sweep comparisons (k = 4096 and 16384), while its passes are not faster, and at its default
-  5 passes Lloyd's k-means keeps the better objective in 3 settings. Full tables, protocol and every cut made for time
-  or memory are in `benchmarks/RESULTS.md` of the author's repository. That repository has no public URL yet, so the
-  proposal would attach the file or link it once it exists.
+  same objective in all 5 sweep comparisons (k = 4096 and 16384), while its passes are not faster. With 5 passes,
+  the default at the benchmark's main sizes (`n * k` above 1e7), Lloyd's k-means keeps the better objective in 3
+  settings. Full tables, protocol and every cut made for time or memory are in
+  [`benchmarks/RESULTS.md`](https://github.com/ogaude/emeans-haystack/blob/main/benchmarks/RESULTS.md) of the author's
+  public repository.
 
 ### Checklist
 
@@ -195,4 +223,4 @@ Copied from the template, all unchecked:
 
 - One open pull request at a time; nothing is open today (and nothing has been opened by this repository's work).
 - The contributor authored 100 % of the content, has the rights to it, and agrees it may be provided under the project
-  license. `emeans-rocm` is a separate MIT package by the same author and is only an optional runtime dependency.
+  license. `emeans-core` (required) and `emeans-rocm` (optional) are separate MIT packages by the same author.
