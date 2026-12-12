@@ -326,7 +326,8 @@ def _fit_and_assign(
         device="gpu",
         precision=precision,
         deterministic=True,
-        **meta["configs"][name]["params"],
+        # The 0.1.3 defaults, written out where a later version changed them.
+        **{"nepochs": 5.0, "init": "sample", **meta["configs"][name]["params"]},
     ).run(docs)
     centroids = load_model(str(model_path)).centroids
     assigned = EmeansDocumentClusterer(model_path=str(model_path), device="gpu").run(docs)["documents"]
