@@ -6,9 +6,9 @@
 Parity with the 0.1.3 components.
 
 The golden data was produced by the 0.1.3 components (`fixtures/make_golden_0_1_3.py`) with faiss on one thread.
-This test pins faiss to one thread too, so centroids, cluster ids and scores must be bit-identical (fit and
-assignment parity). With several threads, BLAS summation order can change a score by 1 ULP (about 2.4e-7) while
-cluster ids never change. Models written by 0.1.3 must also load and assign exactly the same.
+This test pins faiss to one thread too, so centroids and cluster ids must be bit-identical (fit and assignment
+parity). Scores may differ in the last digits: the processor and the number of threads can change the rounding of a
+product, so they are compared within 1e-6. Models written by 0.1.3 must also load and give the same cluster ids.
 
 New fits and scores are compared only with the faiss and numpy versions of the recording: another version can train
 different centroids from the same seed, and 0.1.3 itself does so with faiss 1.16.0 and numpy 2.0.2. The cluster ids
@@ -82,6 +82,10 @@ def _assign(name: str, model_path: Path) -> tuple[np.ndarray, np.ndarray, list[D
     return cluster_ids, scores, docs
 
 
+def _assert_same_scores(name: str, scores: np.ndarray) -> None:
+    np.testing.assert_allclose(scores, GOLDEN[f"{name}__scores"], rtol=1e-6, atol=1e-6)
+
+
 def _same_value(actual: object, expected: object) -> bool:
     if type(actual) is not type(expected):
         return False
@@ -119,7 +123,7 @@ def test_clusterer_matches_0_1_3(name: str, tmp_path: Path) -> None:
     cluster_ids, scores, _ = _assign(name, model_path)
 
     assert np.array_equal(cluster_ids, GOLDEN[f"{name}__cluster_ids"])
-    assert np.array_equal(scores, GOLDEN[f"{name}__scores"])
+    _assert_same_scores(name, scores)
 
 
 @recorded_versions_only
@@ -131,7 +135,7 @@ def test_0_1_3_model_assigns_the_same(name: str, tmp_path: Path) -> None:
     cluster_ids, scores, docs = _assign(name, model_path)
 
     assert np.array_equal(cluster_ids, GOLDEN[f"{name}__cluster_ids"])
-    assert np.array_equal(scores, GOLDEN[f"{name}__scores"])
+    _assert_same_scores(name, scores)
     ranked = EmeansClusterRanker(model_path=str(model_path), top_k=None).run(docs)["documents"]
     assert [doc.id for doc in ranked] == META["configs"][name]["ranker_ids"]
 
