@@ -285,8 +285,8 @@ def _intro(rows: list[DefaultsRow], pairs: list[tuple[str, int, int]], default_g
         HEADING,
         "",
         (
-            "Two default sets are compared. The Haystack set is what `EmeansFitter` and the clusterer do without "
-            "options: 5 passes, seeding by sampling rows, and the GPU only when n x k is at least "
+            "Two default sets are compared. The Haystack set is what `EmeansFitter` and the clusterer did without "
+            "options up to 0.1.3: 5 passes, seeding by sampling rows, and the GPU only when n x k is at least "
             f"`gpu_threshold` = 1e10. The emeans-core set is what `emeans_core` does with its own defaults: "
             '`nepochs=None` and `init="auto"`, which is 20 passes with k-means++ seeding when n x k is at most '
             "1e7 and 5 passes with sampled seeding above it, and the GPU from n x k = "

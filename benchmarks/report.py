@@ -251,7 +251,8 @@ def _protocol(
         "",
         "- Every method trains the same k from the same starting centroids: a seeded sample of k distinct data rows.",
         (
-            "- Passes per method: e-means `nepochs` 5 (the `EmeansFitter` default), `faiss.Kmeans` `niter` 25, "
+            "- Passes per method: e-means `nepochs` 5 (the `EmeansFitter` default above n x k = 1e7, so at "
+            "every size of the main grid and the pass sweep), `faiss.Kmeans` `niter` 25, "
             "scikit-learn `KMeans` `max_iter` 300, `tol` 1e-4, `n_init` 1. One e-means pass costs about the same "
             "distance evaluations as one Lloyd iteration, so the pass sweep compares equal work."
         ),

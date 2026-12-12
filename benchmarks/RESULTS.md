@@ -1,6 +1,6 @@
 # Benchmark results
 
-Generated 2026-12-12T14:09:29+00:00.
+Generated 2026-12-12T16:11:28+00:00.
 - host: rx9060xt
 - CPU: Intel(R) Core(TM) Ultra 5 225
 - cores: 10
@@ -41,7 +41,7 @@ Generated 2026-12-12T14:09:29+00:00.
 ## Protocol
 
 - Every method trains the same k from the same starting centroids: a seeded sample of k distinct data rows.
-- Passes per method: e-means `nepochs` 5 (the `EmeansFitter` default), `faiss.Kmeans` `niter` 25, scikit-learn `KMeans` `max_iter` 300, `tol` 1e-4, `n_init` 1. One e-means pass costs about the same distance evaluations as one Lloyd iteration, so the pass sweep compares equal work.
+- Passes per method: e-means `nepochs` 5 (the `EmeansFitter` default above n x k = 1e7, so at every size of the main grid and the pass sweep), `faiss.Kmeans` `niter` 25, scikit-learn `KMeans` `max_iter` 300, `tol` 1e-4, `n_init` 1. One e-means pass costs about the same distance evaluations as one Lloyd iteration, so the pass sweep compares equal work.
 - No subsampling: `faiss.Kmeans` `max_points_per_centroid` 2**30, e-means `None`.
 - scikit-learn runs at 100k rows only, to save time: `faiss-lloyd` is the Lloyd baseline at every size, so the 1M rows have no scikit-learn entries.
 - Final objective: mean squared distance to the nearest centroid, from one exact FP32 CPU scorer (`faiss.IndexFlatL2`), never a library's own objective. The `vs faiss` column is the relative difference to the Lloyd `faiss-lloyd` median objective in the same cell.
@@ -313,7 +313,9 @@ Revival rule: emeans-core 0.2.6 passes `unused_threshold=0.1` (mass-based reviva
 
 ## Defaults: Haystack vs emeans-core
 
-Two default sets are compared. The Haystack set is what `EmeansFitter` and the clusterer do without options: 5 passes, seeding by sampling rows, and the GPU only when n x k is at least `gpu_threshold` = 1e10. The emeans-core set is what `emeans_core` does with its own defaults: `nepochs=None` and `init="auto"`, which is 20 passes with k-means++ seeding when n x k is at most 1e7 and 5 passes with sampled seeding above it, and the GPU from n x k = 1e6. `precision="auto"` is kept in both sets, so the default GPU path is `emeans-gpu-triton-bf16`.
+Decision (owner, 2026-12-12): emeans-haystack 0.2.0 ships `nepochs=None` (20 passes when n x k is at most 1e7, otherwise 5), seeding by sampling rows, and `gpu_threshold` = 1e7 in the fitter and the clusterer. Up to 0.1.3 it was 5 passes and 1e10; the seeding is unchanged, and a new `init` parameter offers k-means++. The passes rest on the setting `p20-sample` at the small sizes, whose objective is lower than that of `haystack` in the median of every row of `The three effects`. The seeding rests on `p5-kpp` and `core`: k-means++ gives no consistent gain and costs the most time on the GPU. The GPU limit rests on `Where the GPU starts to pay` and on the cold times of `p20-sample` at n x k = 1.0e7, where emeans-rocm beats the CPU and the stock engine does not. No figure was rerun for this choice: every benchmark run states its passes, seeding and device.
+
+Two default sets are compared. The Haystack set is what `EmeansFitter` and the clusterer did without options up to 0.1.3: 5 passes, seeding by sampling rows, and the GPU only when n x k is at least `gpu_threshold` = 1e10. The emeans-core set is what `emeans_core` does with its own defaults: `nepochs=None` and `init="auto"`, which is 20 passes with k-means++ seeding when n x k is at most 1e7 and 5 passes with sampled seeding above it, and the GPU from n x k = 1e6. `precision="auto"` is kept in both sets, so the default GPU path is `emeans-gpu-triton-bf16`.
 
 At the existing sizes (8 (n, k) pairs, n x k from 1.0e8 to 6.6e10 (>= 1e10)) both sets run 5 passes with sampled seeding, so they differ only in the device: Haystack uses the CPU for 6 of the 8 pairs and the GPU for the 2 at or above 1e10; emeans-core uses the GPU for all of them.
 

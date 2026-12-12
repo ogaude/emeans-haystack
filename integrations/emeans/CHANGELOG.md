@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+New fit defaults. They change what a fit without explicit values does; figures are from the defaults section of [benchmarks/RESULTS.md](https://github.com/ogaude/emeans-haystack/blob/main/benchmarks/RESULTS.md) (CPU and an RX 9060 XT, Cohere 768-d embeddings).
+
+- `EmeansFitter` `nepochs`: default `5.0` -> `None`, which runs 20 passes when `n * k` is at most 1e7 and 5 above. At four sizes up to 1e7, 20 passes gave a median objective 0.09 to 1.15 % lower on CPU; the warm CPU fit took 2.2 to 4.3 times as long, at most 2.97 s. `nepochs=None` is accepted, and the stats and model metadata hold the passes run. A refit at these sizes gives other `cluster_id`s. To keep the old behaviour: `nepochs=5.0`.
+- `EmeansFitter` and `EmeansDocumentClusterer` `gpu_threshold`: default `1e10` -> `1e7`. With `device="auto"`, more fits and assignments run on an available GPU; nothing changes without one. From `n * k = 1e8` every GPU engine was faster than the CPU, first fit included (100k x 65536: 230 s on CPU, 2.69 s with Triton BF16, whose objective there is 1.14 % higher). At exactly 1e7, with 20 passes, the first fit in a process was faster with emeans-rocm (0.98 vs 1.57 s at 10,000 x 1,000) but slower without it (2.05 s). A GPU fit gives other `cluster_id`s than a CPU fit of the same seed. To keep the old behaviour: `gpu_threshold=1e10` on both components.
+- New `EmeansFitter` parameter `init`: `"sample"` (default, the only behaviour before), `"k-means++"` or `"auto"`. The README says when k-means++ helps. The method that ran is in `stats["init"]` and, as an optional key, in the model metadata.
+- Pipelines saved by 0.1.x hold the old values explicitly, so they keep them when loaded, and they get `init="sample"`. Models saved by 0.1.x load and assign unchanged; the `.npz` format version is still 1.
+
 ## 0.1.3
 
 - emeans-rocm 0.2.9 is tested: `hatch run gpu-fork:gpu-tests` on an RX 9060 XT gives 19 passed, 6 skipped, as on 0.2.6. The supported range stays `>=0.2.5,<0.3`. The local `gpu-fork` env now pins `emeans-rocm==0.2.9`.

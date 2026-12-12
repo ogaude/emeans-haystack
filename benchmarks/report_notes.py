@@ -272,4 +272,13 @@ SPOT_CHECK_CUTS: tuple[tuple[str, str, str], ...] = (
 )
 
 # The owner's decision on the defaults; rendered at the top of the defaults section when not empty.
-DEFAULTS_DECISION = ""
+DEFAULTS_DECISION = (
+    "Decision (owner, 2026-12-12): emeans-haystack 0.2.0 ships `nepochs=None` (20 passes when n x k is at most 1e7, "
+    "otherwise 5), seeding by sampling rows, and `gpu_threshold` = 1e7 in the fitter and the clusterer. Up to 0.1.3 it "
+    "was 5 passes and 1e10; the seeding is unchanged, and a new `init` parameter offers k-means++. The passes rest on "
+    "the setting `p20-sample` at the small sizes, whose objective is lower than that of `haystack` in the median of "
+    "every row of `The three effects`. The seeding rests on `p5-kpp` and `core`: k-means++ gives no consistent gain "
+    "and costs the most time on the GPU. The GPU limit rests on `Where the GPU starts to pay` and on the cold times of "
+    "`p20-sample` at n x k = 1.0e7, where emeans-rocm beats the CPU and the stock engine does not. No figure was rerun "
+    "for this choice: every benchmark run states its passes, seeding and device."
+)

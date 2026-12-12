@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 README = Path(__file__).resolve().parent.parent / "README.md"
-BENCHMARKS_SHA256 = "290f2a6cfdc9020f7bcc04a61889908f33bfebc4b4d34ea9a5084b6dd66f93ee"
+BENCHMARKS_SHA256 = "6638272d691f4317eab745a54856f5f5d980993433bf873b1dd210369432656c"
 
 
 def _readme() -> str:

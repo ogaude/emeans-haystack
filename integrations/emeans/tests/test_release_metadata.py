@@ -18,6 +18,17 @@ def test_gpu_fork_env_gets_emeans_rocm_through_emeans_core_locked_to_0_2_16() ->
     assert "emeans-core[rocm]" in deps
 
 
+def test_changelog_documents_the_0_2_0_defaults() -> None:
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    match = re.search(r"^## 0\.2\.0\s*$(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)
+    assert match is not None, "CHANGELOG.md has no '## 0.2.0' heading"
+    body = match.group(1)
+    for text in ("`5.0` -> `None`", "`1e10` -> `1e7`", "`init`", "cluster_id"):
+        assert text in body
+    # newest first: 0.2.0 is listed above 0.1.3
+    assert changelog.index("## 0.2.0") < changelog.index("## 0.1.3")
+
+
 def test_changelog_documents_the_0_1_1_release() -> None:
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     match = re.search(r"^## 0\.1\.1\s*$(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)

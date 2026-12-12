@@ -129,7 +129,7 @@ def test_missing_values_show_a_dash_never_zero() -> None:
 def test_cpu_only_records_render_without_gpu_columns() -> None:
     text = "\n".join(defaults_section(four_settings() + four_settings(timing="warm"), [], []))
     assert defaults_report.HEADING in text
-    assert "Where the GPU starts to pay" not in text  # no GPU records: no threshold table
+    assert "### Where the GPU starts to pay" not in text  # no GPU records: no threshold table
     assert "ARI between seeds" in text
 
 
@@ -178,7 +178,7 @@ def test_effects_table_has_percent_and_factor() -> None:
 
 
 def test_decision_text_is_rendered_when_set(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert not report_notes.DEFAULTS_DECISION
+    monkeypatch.setattr(report_notes, "DEFAULTS_DECISION", "")
     assert "OWNER DECISION" not in "\n".join(defaults_section(four_settings(), [], []))
     monkeypatch.setattr(report_notes, "DEFAULTS_DECISION", "OWNER DECISION")
     text = defaults_section(four_settings(), [], [])

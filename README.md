@@ -96,12 +96,40 @@ In real use a Haystack document embedder, for example `SentenceTransformersDocum
 `sentence-transformers-haystack`, sits in front. The full pipelines are in [`examples/`](examples/): 01 indexing,
 02 diverse retrieval, 03 new documents, 04 GPU.
 
+## Fit settings
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `nepochs` | `None` | 20 passes when `n * k` is at most 1e7, otherwise 5. Set a number to fix the passes |
+| `init` | `"sample"` | How the starting centroids are chosen: `"sample"`, `"k-means++"` or `"auto"` |
+| `gpu_threshold` | `1e7` | With `device="auto"`, a GPU is used only when `n * k` is at least this value. The clusterer has the same parameter and default |
+
+`n` is the number of documents with an embedding and `k` the number of clusters. `stats["nepochs"]` and `stats["init"]`
+report what ran. Before 0.2.0, fits ran 5 passes, always started from random rows and used a GPU from `n * k = 1e10`.
+
+**When to choose `init="k-means++"`.** It spreads the starting centroids out instead of taking random rows. Try it on
+small inputs, up to about 1,000 documents, whose clusters are well separated:
+
+- On such synthetic data (20 to 1,024 rows, 20 passes), random rows gave an objective up to 24.9 % worse (20 rows,
+  4 clusters), and 2.1 to 9.6 % worse at 1,024 rows and 32 clusters; at 100 rows and 4 clusters there was no difference
+  ([emeans-core benchmarks](https://github.com/ogaude/emeans-core/blob/main/BENCHMARKS.md)).
+- On real embeddings (Cohere, 1,000 to 100,000 rows) it made no consistent difference at any measured size
+  ([results](benchmarks/RESULTS.md#defaults-haystack-vs-emeans-core)).
+
+It is not the default because of its cost: it runs on the CPU even when the fit runs on a GPU, and its time grows with
+`n * k`. At `n * k = 1e7` with 20 passes it made warm CPU fits about 1.5 times slower and warm GPU fits (Triton BF16) 9
+to 19 times slower. `init="auto"` uses it only when `n * k` is at most 1e7; `init="k-means++"` uses it at every size.
+
+```python
+EmeansFitter(model_path="clusters.npz", target_cluster_size=20, init="k-means++")
+```
+
 ## Backend selection
 
 `EmeansFitter` chooses where to run with two parameters:
 
 - `device`: `"auto"` (default), `"cpu"` or `"cuda"`. With `"auto"`, a GPU is used only when `n * k` is at least
-  `gpu_threshold` (default `1e10`). With `"cuda"` the fitter raises `RuntimeError` when no GPU backend is usable.
+  `gpu_threshold` (default `1e7`). With `"cuda"` the fitter raises `RuntimeError` when no GPU backend is usable.
 - `precision`: `"auto"` (default), `"fp32"`, `"bf16"` or `"fp16"`. It sets the number format of the nearest-centroid
   search on the GPU. On CPU everything is FP32.
 
@@ -142,7 +170,7 @@ the [emeans-rocm README](https://github.com/ogaude/e-means-rocm) reports FP32, F
 - On an AMD RX 9060 XT with `emeans-rocm` 0.2.6, GPU e-means was faster than CPU e-means cold in all 16 settings. At
   1M x 65536 on Cohere, FP32 against FP32: native FP32 31.1x, Triton FP32 27.5x; Triton BF16 on the GPU against FP32 on
   the CPU: 187.0x. The smallest gain is 4.1x at random 100k x 1024.
-- Lloyd's k-means wins some cells. At its default 5 passes, CPU e-means has the lower objective in 11 of 14 comparable
+- Lloyd's k-means wins some cells. With 5 passes, the default at these sizes, CPU e-means has the lower objective in 11 of 14 comparable
   main cells. Lloyd's k-means is better at Cohere 100k x 65536 (e-means +22.22 %), random 100k x 16384 (+7.90 %) and
   random 100k x 65536 (+36.81 %). The two 65536 cells are degenerate, with 1.5 rows per centroid.
 - Per pass, CPU e-means is not faster: scikit-learn `KMeans` is cheaper per pass at 100k.
