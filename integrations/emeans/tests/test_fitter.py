@@ -12,7 +12,7 @@ from typing import Any
 import faiss
 import numpy as np
 import pytest
-from emeans_core import Backend, FitOutput, GpuMemoryError
+from emeans_core import Backend, FitOutput
 from emeans_core import _backend as core_backend
 from haystack import Document
 
@@ -136,13 +136,13 @@ class TestDefaults:
     @staticmethod
     def _recorded_fit(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         seen: list[dict[str, Any]] = []
-        real_fit = _engine.fit
+        real_fit = fitter.fit
 
         def recording_fit(*args: Any, **kwargs: Any) -> FitOutput:
             seen.append(kwargs)
             return real_fit(*args, **kwargs)
 
-        monkeypatch.setattr(_engine, "fit", recording_fit)
+        monkeypatch.setattr(fitter, "fit", recording_fit)
         return seen
 
     def test_values(self) -> None:
@@ -355,7 +355,7 @@ class TestFiles:
         def spy(*_args: object, **_kwargs: object) -> None:
             pytest.fail("fit must not be called")
 
-        monkeypatch.setattr(_engine, "fit", spy)
+        monkeypatch.setattr(fitter, "fit", spy)
         with pytest.raises(FileExistsError):
             make_fitter(tmp_path).run(documents=make_docs(40))
         assert path.read_bytes() == b"precious"
@@ -371,7 +371,7 @@ class TestFiles:
         def spy(*_args: object, **_kwargs: object) -> None:
             pytest.fail("fit must not be called")
 
-        monkeypatch.setattr(_engine, "fit", spy)
+        monkeypatch.setattr(fitter, "fit", spy)
         target = tmp_path / "a_dir"
         target.mkdir()
         with pytest.raises(IsADirectoryError, match="a_dir"):
@@ -385,7 +385,7 @@ class TestFiles:
         def spy(*_args: object, **_kwargs: object) -> None:
             pytest.fail("fit must not be called")
 
-        monkeypatch.setattr(_engine, "fit", spy)
+        monkeypatch.setattr(fitter, "fit", spy)
         target = tmp_path / "no_such_dir" / "m.npz"
         with pytest.raises(FileNotFoundError, match="no_such_dir"):
             make_fitter(tmp_path, model_path=str(target)).run(documents=make_docs(40))
@@ -393,7 +393,7 @@ class TestFiles:
     def test_empty_centroid_writes_nothing(
         self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        real = _engine.fit
+        real = fitter.fit
 
         def fake(*args: Any, **kwargs: Any) -> FitOutput:
             result = real(*args, **kwargs)
@@ -401,7 +401,7 @@ class TestFiles:
             centroids[1] = 0
             return dataclasses.replace(result, centroids=centroids)
 
-        monkeypatch.setattr(_engine, "fit", fake)
+        monkeypatch.setattr(fitter, "fit", fake)
         with pytest.raises(ValueError, match="1 empty centroids"):
             make_fitter(tmp_path).run(documents=make_docs(40))
         assert list(tmp_path.iterdir()) == []
@@ -415,7 +415,7 @@ class TestFiles:
         target = tmp_path / "m.npz"
         make_fitter(tmp_path, spherical=spherical).run(documents=docs)
         good = target.read_bytes()
-        real = _engine.fit
+        real = fitter.fit
 
         def fake(*args: Any, **kwargs: Any) -> FitOutput:
             result = real(*args, **kwargs)
@@ -423,7 +423,7 @@ class TestFiles:
             centroids[1, 0] = bad
             return dataclasses.replace(result, centroids=centroids)
 
-        monkeypatch.setattr(_engine, "fit", fake)
+        monkeypatch.setattr(fitter, "fit", fake)
         with pytest.raises(ValueError, match="1 non-finite centroids"):
             make_fitter(tmp_path, spherical=spherical, overwrite=True).run(documents=docs)
         assert sorted(p.name for p in tmp_path.iterdir()) == ["m.npz"]
@@ -432,7 +432,7 @@ class TestFiles:
     def test_non_unit_spherical_centroid_writes_nothing(
         self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        real = _engine.fit
+        real = fitter.fit
 
         def fake(*args: Any, **kwargs: Any) -> FitOutput:
             result = real(*args, **kwargs)
@@ -440,7 +440,7 @@ class TestFiles:
             centroids[1] *= 0.9  # not empty, but outside the loader's unit-norm tolerance
             return dataclasses.replace(result, centroids=centroids)
 
-        monkeypatch.setattr(_engine, "fit", fake)
+        monkeypatch.setattr(fitter, "fit", fake)
         with pytest.raises(ValueError, match=r"1 spherical centroids .* unit norm"):
             make_fitter(tmp_path).run(documents=make_docs(40))
         assert list(tmp_path.iterdir()) == []
@@ -523,7 +523,7 @@ class TestDeviceNames:
     ) -> None:
         _engine._reset_warnings()
         seen: dict[str, Any] = {}
-        real_fit = _engine.fit
+        real_fit = fitter.fit
 
         def fake_select(**kwargs: Any) -> Backend:
             seen["select"] = kwargs["device"]
@@ -534,20 +534,20 @@ class TestDeviceNames:
             return real_fit(*args, **{**kwargs, "device": "cpu"})
 
         monkeypatch.setattr(fitter, "select_backend", fake_select)
-        monkeypatch.setattr(_engine, "fit", fake_fit)
+        monkeypatch.setattr(fitter, "fit", fake_fit)
         with pytest.warns(DeprecationWarning, match="device='cuda' is deprecated"):
             make_fitter(tmp_path, device="cuda").run(documents=make_docs(40))
         assert seen == {"select": "gpu", "fit": "gpu"}
 
 
 def _wrapped_fit(monkeypatch: pytest.MonkeyPatch, **info_overrides: Any) -> None:
-    real_fit = _engine.fit
+    real_fit = fitter.fit
 
     def fake_fit(*args: Any, **kwargs: Any) -> FitOutput:
         out = real_fit(*args, **kwargs)
         return dataclasses.replace(out, info={**out.info, **info_overrides})
 
-    monkeypatch.setattr(_engine, "fit", fake_fit)
+    monkeypatch.setattr(fitter, "fit", fake_fit)
 
 
 class TestReportedFallback:
@@ -574,29 +574,53 @@ class TestReportedFallback:
 
 class TestGpuFitFallback:
     @staticmethod
-    def _gpu_fit_raises(monkeypatch: pytest.MonkeyPatch, error: Exception) -> list[str]:
-        """Select a fake GPU whose fit raises; return the log of the backends that `fit` was called with."""
-        calls: list[str] = []
-        real_fit = _engine.fit
+    def _gpu(monkeypatch: pytest.MonkeyPatch, error: Exception) -> list[str]:
+        """Select a fake GPU that estimates its memory, seeds and raises `error`; return a log of what happened."""
+        events: list[str] = []
+        real_seeding, real_cpu_fit = core_backend.kmeans_plusplus, core_backend._fit_cpu
+        real_log = core_backend.logger.log
 
-        def failing_on_gpu(*args: Any, **kwargs: Any) -> FitOutput:
-            calls.append(kwargs["backend"].kind)
-            if kwargs["backend"].kind == "gpu":
-                raise error
-            return real_fit(*args, **kwargs)
+        def seeding(*args: Any) -> np.ndarray:
+            events.append("seeding")
+            return real_seeding(*args)
+
+        def failing_gpu_fit(
+            *_args: Any, attempt: dict[str, Any], seeds: Callable[[], Any], **_kwargs: Any
+        ) -> FitOutput:
+            events.append("gpu")
+            if not isinstance(error, core_backend._GpuMemoryRefused):  # a refusal comes before the seeding
+                attempt["memory_estimate"] = 1234
+                try:
+                    seeds()
+                except Exception as seeding_error:
+                    raise core_backend._SeedingFailed(seeding_error) from seeding_error
+            raise error
+
+        def cpu_fit(*args: Any, **kwargs: Any) -> FitOutput:
+            events.append("cpu")
+            return real_cpu_fit(*args, **kwargs)
+
+        def log(level: int, *args: Any, **kwargs: Any) -> None:
+            if level == logging.WARNING:
+                events.append("warning")
+            real_log(level, *args, **kwargs)
 
         monkeypatch.setattr(fitter, "select_backend", lambda **_kw: Backend("nvidia-auto", "Fake GPU", "auto"))
-        monkeypatch.setattr(_engine, "fit", failing_on_gpu)
-        return calls
+        monkeypatch.setattr(core_backend, "kmeans_plusplus", seeding)
+        monkeypatch.setattr(core_backend, "_fit_gpu", failing_gpu_fit)
+        monkeypatch.setattr(core_backend, "_fit_cpu", cpu_fit)
+        monkeypatch.setattr(core_backend.logger, "log", log)
+        return events
 
+    @pytest.mark.parametrize("init", ["sample", "k-means++", "auto"])  # so few documents: "auto" is k-means++
     @pytest.mark.parametrize(
-        ("error", "code", "words"),
+        ("error", "code", "estimate", "words"),
         [
-            (RuntimeError("kernel crashed"), "gpu_error", "kernel crashed"),
-            (GpuMemoryError("too big", 3 * 2**30, 2**30), "gpu_memory", "needs about 3.0 GiB"),
+            (RuntimeError("kernel crashed"), "gpu_error", 1234, "kernel crashed"),
+            (core_backend._GpuMemoryRefused("needs 3 GiB", 3 * 2**30), "gpu_memory", 3 * 2**30, "needs 3 GiB"),
         ],
     )
-    def test_auto_warns_before_every_cpu_fit(
+    def test_auto_warns_before_every_cpu_fit_and_keeps_the_estimate(
         self,
         tmp_path: Path,
         make_docs: MakeDocs,
@@ -604,134 +628,40 @@ class TestGpuFitFallback:
         caplog: pytest.LogCaptureFixture,
         error: Exception,
         code: str,
+        estimate: int,
         words: str,
-    ) -> None:
-        calls = self._gpu_fit_raises(monkeypatch, error)
-        real_warning = _engine.logger.warning
-
-        def recording_warning(*args: Any, **kwargs: Any) -> None:
-            calls.append("warning")
-            real_warning(*args, **kwargs)
-
-        monkeypatch.setattr(_engine.logger, "warning", recording_warning)
-        component = make_fitter(tmp_path, precision="fp32", overwrite=True)
-        for _ in range(2):  # every run, not only the first of the process
-            calls.clear()
-            caplog.clear()
-            with caplog.at_level(logging.WARNING):
-                stats = component.run(documents=make_docs(40))["stats"]
-            assert calls == ["gpu", "warning", "cpu"]
-            assert stats["backend"] == "cpu"
-            assert stats["fallback_code"] == load_model(str(tmp_path / "m.npz")).metadata["fallback_code"] == code
-            (record,) = warnings_in(caplog)
-            assert words in record.getMessage()
-            assert stats["fallback_reason"] in record.getMessage()
-        assert stats["memory_estimate_bytes"] == (3 * 2**30 if code == "gpu_memory" else None)
-
-    def test_large_auto_init_warns_before_every_cpu_fit(
-        self,
-        tmp_path: Path,
-        make_docs: MakeDocs,
-        monkeypatch: pytest.MonkeyPatch,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        assert _engine._KMEANS_PP_MAX_WORK == core_backend.KMEANS_PP_MAX_WORK
-        # 40 documents and k=4 are then above the limit, as a large corpus is above 1e7
-        monkeypatch.setattr(_engine, "_KMEANS_PP_MAX_WORK", 159)
-        monkeypatch.setattr(core_backend, "KMEANS_PP_MAX_WORK", 159)
-        calls = self._gpu_fit_raises(monkeypatch, RuntimeError("kernel crashed"))
-        real_warning = _engine.logger.warning
-
-        def recording_warning(*args: Any, **kwargs: Any) -> None:
-            calls.append("warning")
-            real_warning(*args, **kwargs)
-
-        monkeypatch.setattr(_engine.logger, "warning", recording_warning)
-        component = make_fitter(tmp_path, precision="fp32", init="auto", overwrite=True)
-        for _ in range(2):  # every run, not only the first of the process
-            calls.clear()
-            caplog.clear()
-            with caplog.at_level(logging.WARNING):
-                stats = component.run(documents=make_docs(40))["stats"]
-            assert calls == ["gpu", "warning", "cpu"]
-            assert stats["init"] == "sample"
-            assert stats["fallback_code"] == "gpu_error"
-            assert len(warnings_in(caplog)) == 1
-
-    def test_explicit_gpu_raises(self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch) -> None:
-        calls = self._gpu_fit_raises(monkeypatch, RuntimeError("kernel crashed"))
-        with pytest.raises(RuntimeError, match="kernel crashed"):
-            make_fitter(tmp_path, device="gpu", precision="fp32").run(documents=make_docs(40))
-        assert calls == ["gpu"]
-        assert list(tmp_path.iterdir()) == []
-
-    def test_core_memory_check_is_strict_without_its_own_fallback(
-        self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def refused(*_args: Any, memory_budget: tuple[float, bool], memory_strict: bool, **_kwargs: Any) -> FitOutput:
-            assert memory_budget[1] is False
-            assert memory_strict is True
-            msg = "over budget"
-            raise GpuMemoryError(msg, 2, 1)
-
-        monkeypatch.setattr(fitter, "select_backend", lambda **_kw: Backend("nvidia-auto", "Fake GPU", "auto"))
-        monkeypatch.setattr(core_backend, "_fit_gpu", refused)
-        stats = make_fitter(tmp_path, precision="fp32").run(documents=make_docs(40))["stats"]
-        assert stats["fallback_code"] == "gpu_memory"
-
-
-class TestGpuFitFallbackWithSeeding:
-    @staticmethod
-    def _gpu(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-        """Select a fake GPU that seeds and then fails; return a log with one entry per seeding run."""
-        seedings: list[int] = []
-        real_seeding = core_backend.kmeans_plusplus
-
-        def counting(x: np.ndarray, k: int, seed: int) -> np.ndarray:
-            seedings.append(seed)
-            return real_seeding(x, k, seed)
-
-        def failing_after_seeding(*_args: Any, seeds: Callable[[], Any], **_kwargs: Any) -> FitOutput:
-            try:
-                seeds()
-            except Exception as error:
-                raise core_backend._SeedingFailed(error) from error
-            msg = "kernel crashed"
-            raise RuntimeError(msg)
-
-        monkeypatch.setattr(fitter, "select_backend", lambda **_kw: Backend("nvidia-auto", "Fake GPU", "auto"))
-        monkeypatch.setattr(core_backend, "kmeans_plusplus", counting)
-        monkeypatch.setattr(core_backend, "_fit_gpu", failing_after_seeding)
-        return seedings
-
-    @pytest.mark.parametrize("init", ["k-means++", "auto"])
-    def test_seeds_once_and_warns_on_every_run(
-        self,
-        tmp_path: Path,
-        make_docs: MakeDocs,
-        monkeypatch: pytest.MonkeyPatch,
-        caplog: pytest.LogCaptureFixture,
         init: str,
     ) -> None:
-        seedings = self._gpu(monkeypatch)
+        events = self._gpu(monkeypatch, error)
         component = make_fitter(tmp_path, precision="fp32", init=init, overwrite=True)
-        for _ in range(2):
-            seedings.clear()
+        for _ in range(2):  # every run, not only the first of the process
+            events.clear()
             caplog.clear()
             with caplog.at_level(logging.WARNING):
                 stats = component.run(documents=make_docs(40))["stats"]
-            assert len(seedings) == 1
-            assert stats["fallback_code"] == "gpu_error"
-            ours = [r.getMessage() for r in warnings_in(caplog) if r.name == _engine.__name__]
-            assert ours == [stats["fallback_reason"]]
+            assert [e for e in events if e != "seeding"] == ["gpu", "warning", "cpu"]
+            assert events.count("seeding") == (0 if init == "sample" else 1)
+            assert stats["backend"] == "cpu"
+            assert stats["fallback_code"] == load_model(str(tmp_path / "m.npz")).metadata["fallback_code"] == code
+            assert stats["memory_estimate_bytes"] == estimate
+            assert words in stats["fallback_reason"]
+            (record,) = warnings_in(caplog)
+            assert words in record.getMessage()
+
+    def test_explicit_gpu_raises(self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch) -> None:
+        events = self._gpu(monkeypatch, RuntimeError("kernel crashed"))
+        with pytest.raises(RuntimeError, match="kernel crashed"):
+            make_fitter(tmp_path, device="gpu", precision="fp32").run(documents=make_docs(40))
+        assert events == ["gpu"]
+        assert list(tmp_path.iterdir()) == []
 
     def test_seeding_error_is_raised_as_it_is(
         self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        seedings = self._gpu(monkeypatch)
+        events = self._gpu(monkeypatch, RuntimeError("kernel crashed"))
         with caplog.at_level(logging.WARNING), pytest.raises(ValueError, match="non-negative"):
             make_fitter(tmp_path, precision="fp32", init="k-means++", seed=-1).run(documents=make_docs(40))
-        assert len(seedings) == 1
+        assert events == ["gpu", "seeding"]
         assert warnings_in(caplog) == []
 
 
@@ -756,13 +686,13 @@ class TestNoExtraAssignmentPass:
         labels: str,
     ) -> None:
         seen: list[str] = []
-        real_fit = _engine.fit
+        real_fit = fitter.fit
 
         def recording_fit(*args: Any, **kw: Any) -> FitOutput:
             seen.append(kw["labels"])
             return real_fit(*args, **kw)
 
-        monkeypatch.setattr(_engine, "fit", recording_fit)
+        monkeypatch.setattr(fitter, "fit", recording_fit)
         make_fitter(tmp_path, device="cpu", **kwargs).run(documents=make_docs(40))
         assert seen == [labels]
 
@@ -832,14 +762,14 @@ class TestPrecisionResolution:
 
         backend = NoBf16("nvidia-auto", "Fake GPU", "auto")
         seen: list[tuple[Any, str]] = []
-        real_fit = _engine.fit
+        real_fit = fitter.fit
 
         def fake_fit(*args: Any, **kwargs: Any) -> FitOutput:
             seen.append((kwargs["backend"], kwargs["precision"]))
             return real_fit(*args, **{**kwargs, "device": "cpu", "backend": None})
 
         monkeypatch.setattr(fitter, "select_backend", lambda **_kw: backend)
-        monkeypatch.setattr(_engine, "fit", fake_fit)
+        monkeypatch.setattr(fitter, "fit", fake_fit)
         with caplog.at_level(logging.WARNING):
             make_fitter(tmp_path, device=device, precision="bf16").run(documents=make_docs(40))
         assert seen == [(backend, "fp32")]

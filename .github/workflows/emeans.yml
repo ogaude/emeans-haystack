@@ -127,7 +127,7 @@ jobs:
           grep -E '^License-Expression: Apache-2.0$' "$RUNNER_TEMP/METADATA"
           grep -Fx 'License-File: LICENSE.txt' "$RUNNER_TEMP/METADATA"
           grep -Fx 'Requires-Dist: numpy>=2.0' "$RUNNER_TEMP/METADATA"
-          grep -Fx 'Requires-Dist: emeans-core<0.3,>=0.2.2' "$RUNNER_TEMP/METADATA"
+          grep -Fx 'Requires-Dist: emeans-core<0.3,>=0.2.7' "$RUNNER_TEMP/METADATA"
           grep -Fx 'Requires-Dist: haystack-ai>=3.5' "$RUNNER_TEMP/METADATA"
           unzip -Z1 dist/*.whl > "$RUNNER_TEMP/wheel-files"
           grep -Ex '[^/]+\.dist-info/licenses/LICENSE\.txt' "$RUNNER_TEMP/wheel-files"

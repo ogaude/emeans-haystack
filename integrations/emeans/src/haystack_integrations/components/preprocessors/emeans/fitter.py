@@ -6,13 +6,12 @@ import os
 from typing import Any, Literal
 
 import numpy as np
-from emeans_core import prepare
+from emeans_core import fit, prepare
 from haystack import Document, component, default_from_dict, default_to_dict, logging
 
 from haystack_integrations.components.preprocessors.emeans._engine import (
     DEVICES,
     backend_hint,
-    fit_or_use_cpu,
     fit_report,
     map_device,
     resolve_precision,
@@ -238,7 +237,8 @@ class EmeansFitter:
         # emeans-core can give them only when that pass covers every row.
         subsampled = self.max_points_per_centroid is not None and n_usable > self.max_points_per_centroid * n_clusters
         covers_all_rows = not subsampled and (self.nepochs is None or self.nepochs >= 1)
-        out = fit_or_use_cpu(
+        # With device="auto", emeans-core moves a GPU fit that cannot run or fails to the CPU, after a warning.
+        out = fit(
             x,
             n_clusters,
             spherical=self.spherical,

@@ -8,13 +8,11 @@ Haystack-side helpers around emeans-core: device names, backend selection warnin
 This module imports neither torch nor faiss; `emeans_core` itself loads them lazily.
 """
 
-import dataclasses
 import sys
 import warnings
 from typing import Any
 
-import numpy as np
-from emeans_core import Backend, EnvInfo, FitOutput, GpuMemoryError, GpuRung, backend_info, default_rungs, fit
+from emeans_core import Backend, EnvInfo, FitOutput, GpuRung, backend_info, default_rungs
 from emeans_core import select_backend as core_select_backend
 from haystack import logging
 
@@ -163,71 +161,6 @@ def resolve_precision(backend: Any, requested: str, *, spherical: bool) -> tuple
     if requested == "auto":
         return "fp32", None
     return "fp32", f"precision '{requested}' is not supported on the {backend.name} backend; using fp32"
-
-
-_KMEANS_PP_MAX_WORK = 1e7  # up to this `n * k`, emeans-core resolves `init="auto"` to k-means++, above it to "sample"
-_FIT_FALLBACKS = ("gpu_memory", "gpu_error")  # CPU fallbacks decided during the fit, after the backend was selected
-
-
-def fit_or_use_cpu(
-    x: np.ndarray, k: int, *, backend: Backend, precision: str, device: str, init: str, **kwargs: Any
-) -> FitOutput:
-    """
-    Run `emeans_core.fit`; with `device="auto"`, warn and train on the CPU when the GPU fit cannot run or fails.
-
-    emeans-core has the same fallback, but up to 0.2.6 logs it once per process and cause, so a later CPU fit could run
-    for a long time before the user learns of it. Here the warning comes before every such CPU fit that starts
-    from random rows: `init="sample"`, and `init="auto"` with `n * k` above 1e7.
-
-    The other fits run k-means++, which is slow and no GPU work. They keep emeans-core's fallback: it reuses
-    the seeds of the failed GPU fit and raises a seeding error as it is. Its own warning comes before the first CPU fit
-    of the process; the warning added here for every run comes after the fit.
-
-    :param x: Prepared embeddings.
-    :param k: Number of clusters.
-    :param backend: The backend chosen by `select_backend`.
-    :param precision: The precision from `resolve_precision`.
-    :param device: A device name of emeans-core, from `map_device`.
-    :param init: The seeding method.
-    :param kwargs: Other arguments of `emeans_core.fit`.
-    :returns: The fit; after a fallback its info has `fallback_code` (`"gpu_memory"` or `"gpu_error"`) and
-        `fallback_reason`.
-    """
-    if device != "auto" or backend.kind != "gpu":
-        return fit(x, k, backend=backend, precision=precision, device=device, init=init, **kwargs)
-    if init == "k-means++" or (init == "auto" and float(len(x)) * k <= _KMEANS_PP_MAX_WORK):
-        out = fit(x, k, backend=backend, precision=precision, device=device, init=init, **kwargs)
-        if out.info.get("fallback_code") in _FIT_FALLBACKS:
-            logger.warning("{reason}", reason=out.info["fallback_reason"])
-        return out
-    estimate: int | None = None
-    try:
-        return fit(
-            x,
-            k,
-            backend=backend,
-            precision=precision,
-            device=device,
-            init=init,
-            cpu_fallback=False,
-            gpu_memory_strict=True,
-            **kwargs,
-        )
-    except GpuMemoryError as error:
-        estimate = error.estimate_bytes
-        code = "gpu_memory"
-        reason = (
-            f"The GPU fit needs about {estimate / 2**30:.1f} GiB of GPU memory and {error.limit_bytes / 2**30:.1f} GiB "
-            "are free; used the CPU"
-        )
-    except Exception as error:
-        code = "gpu_error"
-        reason = f"GPU e-means failed on rung '{backend.name}' ({type(error).__name__}: {error}); used the CPU"
-    # Outside the except blocks: the exception, which can hold GPU tensors, is gone before the CPU fit starts.
-    logger.warning("{reason}. The CPU fit starts now and can take much longer.", reason=reason)
-    out = fit(x, k, backend=Backend("cpu", "cpu"), precision="fp32", device="cpu", init=init, **kwargs)
-    info = {**out.info, "fallback_code": code, "fallback_reason": reason, "memory_estimate_bytes": estimate}
-    return dataclasses.replace(out, info=info)
 
 
 def source_label(engine: str, faiss_version: str | None) -> str:
