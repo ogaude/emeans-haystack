@@ -31,7 +31,7 @@ pip install emeans-haystack                  # CPU: brings haystack-ai, emeans-c
 
 For development, install from a clone instead: `pip install ./integrations/emeans`.
 
-Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `emeans-core>=0.2.7,<0.3`, `numpy>=2.0`. emeans-core brings
+Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `emeans-core>=0.2.8,<0.3`, `numpy>=2.0`. emeans-core brings
 `faiss-cpu>=1.16.0`, the first release that contains `faiss.contrib.e_means`.
 
 **GPU, NVIDIA:**
@@ -51,7 +51,7 @@ on CPU.
 
 On AMD, upstream e-means runs only in native FP32 through plain PyTorch. For the fast Triton kernels and BF16/FP16 on
 RX 9000 (gfx120x) GPUs, use the `[rocm]` extra (new in 0.2.0). It is `emeans-core[rocm]`, which installs emeans-rocm
-but not PyTorch; with emeans-core 0.2.7 that is emeans-rocm 0.2.12 or newer. `emeans-rocm` is optional: without it, AMD
+but not PyTorch; with emeans-core 0.2.8 that is emeans-rocm 0.2.12 or newer. `emeans-rocm` is optional: without it, AMD
 fits run in native FP32. emeans-core sets the range of emeans-rocm releases it accepts when it runs, `>=0.2.5,<0.3`. A
 release outside that range is not used: GPU fits run on the stock faiss-cpu e-means engine, a warning (once per process)
 names the installed version and the range, and `stats["emeans_source"]` is `"faiss-cpu <version>"`.

@@ -3,9 +3,8 @@
 ## 0.2.1
 
 - Fixed: with `device="auto"` and random starting rows (the default `init="sample"`, or `"auto"` with `n * k` above 1e7), `stats["memory_estimate_bytes"]` was `None` after a GPU fit failed during training and ran again on the CPU. It now keeps the estimate of the GPU fit, when emeans-rocm gave one, as it already did with k-means++.
-- The warning for a GPU fit that moves to the CPU now comes before the CPU fit for every `init`, and only once per fit. In 0.2.0, fits seeded with k-means++ logged one after the CPU fit. The text of the warning and of `stats["fallback_reason"]` changed; `stats["fallback_code"]` did not.
-- Warnings that emeans-core logs during a fit now go through this package's logger, so they appear in Haystack's structured logs. If your logging setup turns the `emeans_core` logger off (`logging.config.dictConfig` does so by default when it runs after the import), the fallback warning still appears, but only after the CPU fit. Set `disable_existing_loggers` to `False` to get it before.
-- The minimum is now `emeans-core>=0.2.7`, the first version that warns before every such CPU fit. The package's own code for this fallback is gone.
+- The warning for a GPU fit that moves to the CPU now comes before the CPU fit for every `init`, and only once per fit. In 0.2.0, fits seeded with k-means++ logged one from emeans-core before the CPU fit and one from this package after it. The text for a fit refused by the memory check changed, in the warning and in `stats["fallback_reason"]`; `stats["fallback_code"]` did not.
+- The minimum is now `emeans-core>=0.2.8`, the first version that lets this package log that warning itself before the CPU fit (`on_cpu_fallback`). The package's own code for the fallback is gone.
 - After any such fallback, not only with k-means++, the log can contain one extra line per process saying that bf16 is not available on the CPU, even if you did not ask for bf16. It is harmless.
 
 ## 0.2.0
