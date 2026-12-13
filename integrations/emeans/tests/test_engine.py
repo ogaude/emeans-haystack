@@ -378,3 +378,20 @@ def test_import_loads_neither_torch_nor_faiss() -> None:
         "assert 'torch' not in sys.modules and 'faiss' not in sys.modules\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603
+
+
+class TestCoreWarnings:
+    def test_warnings_are_forwarded_only_inside_the_context(self, caplog: pytest.LogCaptureFixture) -> None:
+        core = logging.getLogger("emeans_core")
+        with caplog.at_level(logging.INFO):
+            core.warning("before %d", 1)
+            with _engine.core_warnings_in_haystack_logs():
+                core.warning("a {brace} and 100%% of %s", "rows")
+                core.info("info")
+            core.warning("after")
+        assert [(r.name, r.levelname, r.getMessage()) for r in caplog.records] == [
+            ("emeans_core", "WARNING", "before 1"),
+            (_engine.__name__, "WARNING", "a {brace} and 100% of rows"),
+            ("emeans_core", "INFO", "info"),
+            ("emeans_core", "WARNING", "after"),
+        ]

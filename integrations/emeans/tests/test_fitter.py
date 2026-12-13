@@ -648,12 +648,31 @@ class TestGpuFitFallback:
             (record,) = warnings_in(caplog)
             assert words in record.getMessage()
 
+    def test_warning_reaches_the_loggers_haystack_configures(
+        self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Haystack's `configure_logging` puts its handler on this logger, not on `emeans_core` or the root logger.
+        self._gpu(monkeypatch, RuntimeError("kernel crashed"))
+        records: list[logging.LogRecord] = []
+        handler = logging.Handler(logging.WARNING)
+        monkeypatch.setattr(handler, "emit", records.append)
+        haystack_logger = logging.getLogger("haystack_integrations")
+        haystack_logger.addHandler(handler)
+        try:
+            make_fitter(tmp_path, precision="fp32").run(documents=make_docs(40))
+        finally:
+            haystack_logger.removeHandler(handler)
+        (record,) = records
+        assert record.levelno == logging.WARNING
+        assert "kernel crashed" in record.getMessage()
+
     def test_explicit_gpu_raises(self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch) -> None:
         events = self._gpu(monkeypatch, RuntimeError("kernel crashed"))
         with pytest.raises(RuntimeError, match="kernel crashed"):
             make_fitter(tmp_path, device="gpu", precision="fp32").run(documents=make_docs(40))
         assert events == ["gpu"]
         assert list(tmp_path.iterdir()) == []
+        assert _engine._forward_core_warnings.get() is False  # forwarding ends with the fit, also after an error
 
     def test_seeding_error_is_raised_as_it_is(
         self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture

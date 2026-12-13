@@ -12,6 +12,7 @@ from haystack import Document, component, default_from_dict, default_to_dict, lo
 from haystack_integrations.components.preprocessors.emeans._engine import (
     DEVICES,
     backend_hint,
+    core_warnings_in_haystack_logs,
     fit_report,
     map_device,
     resolve_precision,
@@ -238,21 +239,22 @@ class EmeansFitter:
         subsampled = self.max_points_per_centroid is not None and n_usable > self.max_points_per_centroid * n_clusters
         covers_all_rows = not subsampled and (self.nepochs is None or self.nepochs >= 1)
         # With device="auto", emeans-core moves a GPU fit that cannot run or fails to the CPU, after a warning.
-        out = fit(
-            x,
-            n_clusters,
-            spherical=self.spherical,
-            seed=self.seed,
-            device=core_device,
-            precision=precision,
-            nepochs=self.nepochs,
-            deterministic=self.deterministic,
-            gpu_threshold=self.gpu_threshold,
-            init=self.init,
-            max_points_per_centroid=self.max_points_per_centroid,
-            backend=backend,
-            labels="train" if covers_all_rows else "fp32",
-        )
+        with core_warnings_in_haystack_logs():
+            out = fit(
+                x,
+                n_clusters,
+                spherical=self.spherical,
+                seed=self.seed,
+                device=core_device,
+                precision=precision,
+                nepochs=self.nepochs,
+                deterministic=self.deterministic,
+                gpu_threshold=self.gpu_threshold,
+                init=self.init,
+                max_points_per_centroid=self.max_points_per_centroid,
+                backend=backend,
+                labels="train" if covers_all_rows else "fp32",
+            )
         report = fit_report(out)
         # The GPU engine does not check its data for NaN or infinity, and NaN passes every norm comparison below.
         # Check finiteness first, on every backend, so the fitter never writes a model its own loader refuses.

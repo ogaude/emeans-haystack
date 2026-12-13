@@ -8,8 +8,12 @@ Haystack-side helpers around emeans-core: device names, backend selection warnin
 This module imports neither torch nor faiss; `emeans_core` itself loads them lazily.
 """
 
+import logging as std_logging
 import sys
 import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from emeans_core import Backend, EnvInfo, FitOutput, GpuRung, backend_info, default_rungs
@@ -161,6 +165,39 @@ def resolve_precision(backend: Any, requested: str, *, spherical: bool) -> tuple
     if requested == "auto":
         return "fp32", None
     return "fp32", f"precision '{requested}' is not supported on the {backend.name} backend; using fp32"
+
+
+_forward_core_warnings: ContextVar[bool] = ContextVar("emeans_forward_core_warnings", default=False)
+
+
+class _CoreWarningFilter(std_logging.Filter):
+    """Pass warnings of `emeans_core` to this module's logger while `core_warnings_in_haystack_logs` is active."""
+
+    def filter(self, record: std_logging.LogRecord) -> bool:
+        """Log the warning here and drop the original; leave every other record alone."""
+        if record.levelno != std_logging.WARNING or not _forward_core_warnings.get():
+            return True
+        logger.warning("{core_warning}", core_warning=record.getMessage())
+        return False
+
+
+# One filter per process. It does nothing outside `core_warnings_in_haystack_logs`, also for other users of emeans-core.
+std_logging.getLogger("emeans_core").addFilter(_CoreWarningFilter())
+
+
+@contextmanager
+def core_warnings_in_haystack_logs() -> Iterator[None]:
+    """
+    Send emeans-core's warnings through the logger of this package, for the calls made in this context.
+
+    Haystack puts its log handler on its own loggers only, not on `emeans_core`. Without this, the warning that a GPU
+    fit moves to the CPU would miss Haystack's structured logs.
+    """
+    token = _forward_core_warnings.set(True)
+    try:
+        yield
+    finally:
+        _forward_core_warnings.reset(token)
 
 
 def source_label(engine: str, faiss_version: str | None) -> str:
