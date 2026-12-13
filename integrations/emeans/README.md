@@ -55,8 +55,8 @@ deprecated alias of `"gpu"`.
 
 With `device="auto"`, a GPU fit that fails, or that needs more memory than is free, starts again on the CPU. A warning
 comes first, because the CPU fit can take much longer, and `stats["fallback_code"]` is `"gpu_error"` or `"gpu_memory"`.
-With `init="k-means++"` or `"auto"`, this warning follows the CPU fit; emeans-core also warns before it, but up to 0.2.6
-only the first time in a process for each cause.
+When the fit is seeded with k-means++ (`init="k-means++"`, or `"auto"` with `n * k` up to 1e7), this warning follows the
+CPU fit; emeans-core also warns before it, but up to 0.2.6 only the first time in a process for each cause.
 The clusterer does the same when a GPU fails while assigning. To get an error instead, set `device="gpu"`.
 
 The package passes `unused_threshold=0.1` (`0.0` when d <= 2) to every e-means engine, so it always uses mass-based
