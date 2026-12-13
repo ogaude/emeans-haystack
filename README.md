@@ -145,7 +145,6 @@ falling back to the CPU.
 
 With `device="auto"`, a GPU fit that fails, or that needs more memory than is free, starts again on the CPU. A warning
 comes first, because the CPU fit can take much longer, and `stats["fallback_code"]` is `"gpu_error"` or `"gpu_memory"`.
-emeans-core writes this warning, so it comes from the logger `emeans_core`.
 The clusterer does the same when a GPU fails while assigning. To get an error instead, set `device="gpu"`.
 
 The fit statistics tell you what ran:
