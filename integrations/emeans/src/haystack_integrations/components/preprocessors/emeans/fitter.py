@@ -17,6 +17,7 @@ from haystack_integrations.components.preprocessors.emeans._engine import (
     map_device,
     resolve_precision,
     select_backend,
+    warn_of_silent_fallback,
 )
 from haystack_integrations.components.preprocessors.emeans._model import UNIT_NORM_TOLERANCE, save_model
 from haystack_integrations.components.preprocessors.emeans._utils import (
@@ -239,7 +240,7 @@ class EmeansFitter:
         subsampled = self.max_points_per_centroid is not None and n_usable > self.max_points_per_centroid * n_clusters
         covers_all_rows = not subsampled and (self.nepochs is None or self.nepochs >= 1)
         # With device="auto", emeans-core moves a GPU fit that cannot run or fails to the CPU, after a warning.
-        with core_warnings_in_haystack_logs():
+        with core_warnings_in_haystack_logs() as forwarded:
             out = fit(
                 x,
                 n_clusters,
@@ -255,6 +256,7 @@ class EmeansFitter:
                 backend=backend,
                 labels="train" if covers_all_rows else "fp32",
             )
+        warn_of_silent_fallback(out, forwarded)
         report = fit_report(out)
         # The GPU engine does not check its data for NaN or infinity, and NaN passes every norm comparison below.
         # Check finiteness first, on every backend, so the fitter never writes a model its own loader refuses.

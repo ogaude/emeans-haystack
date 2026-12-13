@@ -666,13 +666,41 @@ class TestGpuFitFallback:
         assert record.levelno == logging.WARNING
         assert "kernel crashed" in record.getMessage()
 
+    @pytest.mark.parametrize(
+        "error", [RuntimeError("kernel crashed"), core_backend._GpuMemoryRefused("needs 3 GiB", 3 * 2**30)]
+    )
+    @pytest.mark.parametrize("off", ["disabled", "level"])
+    def test_warns_after_the_fit_when_the_core_logger_is_off(
+        self,
+        tmp_path: Path,
+        make_docs: MakeDocs,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        error: Exception,
+        off: str,
+    ) -> None:
+        # `logging.config.dictConfig` disables the loggers it does not name; a root level above WARNING acts the same.
+        self._gpu(monkeypatch, error)
+        if off == "disabled":
+            monkeypatch.setattr(core_backend.logger, "disabled", True)
+        else:
+            core_backend.logger.setLevel(logging.ERROR)
+        try:
+            with caplog.at_level(logging.WARNING):
+                stats = make_fitter(tmp_path, precision="fp32").run(documents=make_docs(40))["stats"]
+        finally:
+            core_backend.logger.setLevel(logging.NOTSET)
+        (record,) = warnings_in(caplog)
+        assert record.name == _engine.__name__
+        assert record.getMessage() == stats["fallback_reason"]
+
     def test_explicit_gpu_raises(self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch) -> None:
         events = self._gpu(monkeypatch, RuntimeError("kernel crashed"))
         with pytest.raises(RuntimeError, match="kernel crashed"):
             make_fitter(tmp_path, device="gpu", precision="fp32").run(documents=make_docs(40))
         assert events == ["gpu"]
         assert list(tmp_path.iterdir()) == []
-        assert _engine._forward_core_warnings.get() is False  # forwarding ends with the fit, also after an error
+        assert _engine._forwarded_core_warnings.get() is None  # forwarding ends with the fit, also after an error
 
     def test_seeding_error_is_raised_as_it_is(
         self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
