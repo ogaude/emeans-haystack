@@ -628,6 +628,36 @@ class TestGpuFitFallback:
             assert stats["fallback_reason"] in record.getMessage()
         assert stats["memory_estimate_bytes"] == (3 * 2**30 if code == "gpu_memory" else None)
 
+    def test_large_auto_init_warns_before_every_cpu_fit(
+        self,
+        tmp_path: Path,
+        make_docs: MakeDocs,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        assert _engine._KMEANS_PP_MAX_WORK == core_backend.KMEANS_PP_MAX_WORK
+        # 40 documents and k=4 are then above the limit, as a large corpus is above 1e7
+        monkeypatch.setattr(_engine, "_KMEANS_PP_MAX_WORK", 159)
+        monkeypatch.setattr(core_backend, "KMEANS_PP_MAX_WORK", 159)
+        calls = self._gpu_fit_raises(monkeypatch, RuntimeError("kernel crashed"))
+        real_warning = _engine.logger.warning
+
+        def recording_warning(*args: Any, **kwargs: Any) -> None:
+            calls.append("warning")
+            real_warning(*args, **kwargs)
+
+        monkeypatch.setattr(_engine.logger, "warning", recording_warning)
+        component = make_fitter(tmp_path, precision="fp32", init="auto", overwrite=True)
+        for _ in range(2):  # every run, not only the first of the process
+            calls.clear()
+            caplog.clear()
+            with caplog.at_level(logging.WARNING):
+                stats = component.run(documents=make_docs(40))["stats"]
+            assert calls == ["gpu", "warning", "cpu"]
+            assert stats["init"] == "sample"
+            assert stats["fallback_code"] == "gpu_error"
+            assert len(warnings_in(caplog)) == 1
+
     def test_explicit_gpu_raises(self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = self._gpu_fit_raises(monkeypatch, RuntimeError("kernel crashed"))
         with pytest.raises(RuntimeError, match="kernel crashed"):

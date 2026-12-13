@@ -165,6 +165,7 @@ def resolve_precision(backend: Any, requested: str, *, spherical: bool) -> tuple
     return "fp32", f"precision '{requested}' is not supported on the {backend.name} backend; using fp32"
 
 
+_KMEANS_PP_MAX_WORK = 1e7  # up to this `n * k`, emeans-core resolves `init="auto"` to k-means++, above it to "sample"
 _FIT_FALLBACKS = ("gpu_memory", "gpu_error")  # CPU fallbacks decided during the fit, after the backend was selected
 
 
@@ -175,9 +176,10 @@ def fit_or_use_cpu(
     Run `emeans_core.fit`; with `device="auto"`, warn and train on the CPU when the GPU fit cannot run or fails.
 
     emeans-core has the same fallback, but up to 0.2.6 logs it once per process and cause, so a later CPU fit could run
-    for a long time before the user learns of it. Here the warning comes before every such CPU fit with `init="sample"`.
+    for a long time before the user learns of it. Here the warning comes before every such CPU fit that starts
+    from random rows: `init="sample"`, and `init="auto"` with `n * k` above 1e7.
 
-    Other `init` values can run k-means++, which is slow and no GPU work. They keep emeans-core's fallback: it reuses
+    The other fits run k-means++, which is slow and no GPU work. They keep emeans-core's fallback: it reuses
     the seeds of the failed GPU fit and raises a seeding error as it is. Its own warning comes before the first CPU fit
     of the process; the warning added here for every run comes after the fit.
 
@@ -193,7 +195,7 @@ def fit_or_use_cpu(
     """
     if device != "auto" or backend.kind != "gpu":
         return fit(x, k, backend=backend, precision=precision, device=device, init=init, **kwargs)
-    if init != "sample":
+    if init == "k-means++" or (init == "auto" and float(len(x)) * k <= _KMEANS_PP_MAX_WORK):
         out = fit(x, k, backend=backend, precision=precision, device=device, init=init, **kwargs)
         if out.info.get("fallback_code") in _FIT_FALLBACKS:
             logger.warning("{reason}", reason=out.info["fallback_reason"])
