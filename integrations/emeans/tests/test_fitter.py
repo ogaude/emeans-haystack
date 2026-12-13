@@ -4,6 +4,9 @@
 
 import dataclasses
 import logging
+import subprocess
+import sys
+import textwrap
 import warnings
 from collections.abc import Callable
 from pathlib import Path
@@ -572,13 +575,52 @@ class TestReportedFallback:
         assert stats["rung"] == "native"
 
 
+DICT_CONFIG_SCRIPT = textwrap.dedent(
+    """
+    import logging.config
+    import sys
+    import tempfile
+
+    import numpy as np
+    from emeans_core import Backend, _backend
+    from haystack import Document
+
+    from haystack_integrations.components.preprocessors.emeans import EmeansFitter, fitter
+
+    logging.config.dictConfig(
+        {
+            "version": 1,
+            "formatters": {"plain": {"format": "%(levelname)s %(name)s %(message)s"}},
+            "handlers": {"out": {"class": "logging.StreamHandler", "stream": sys.stdout, "formatter": "plain"}},
+            "loggers": {"haystack_integrations": {"level": "WARNING", "handlers": ["out"], "propagate": False}},
+        }
+    )
+    assert _backend.logger.disabled
+    real_cpu_fit = _backend._fit_cpu
+
+    def gpu_fit(*args, **kwargs):
+        raise RuntimeError("kernel crashed")
+
+    def cpu_fit(*args, **kwargs):
+        print("CPU fit", flush=True)
+        return real_cpu_fit(*args, **kwargs)
+
+    _backend._fit_gpu, _backend._fit_cpu = gpu_fit, cpu_fit
+    fitter.select_backend = lambda **kwargs: Backend("nvidia-auto", "Fake GPU", "auto")
+    docs = [Document(content="x", embedding=row.tolist()) for row in np.random.default_rng(0).normal(size=(40, 8))]
+    with tempfile.TemporaryDirectory() as folder:
+        EmeansFitter(model_path=f"{folder}/m.npz", k=4, precision="fp32", init=sys.argv[1]).run(documents=docs)
+    """
+)
+
+
 class TestGpuFitFallback:
     @staticmethod
     def _gpu(monkeypatch: pytest.MonkeyPatch, error: Exception) -> list[str]:
         """Select a fake GPU that estimates its memory, seeds and raises `error`; return a log of what happened."""
         events: list[str] = []
         real_seeding, real_cpu_fit = core_backend.kmeans_plusplus, core_backend._fit_cpu
-        real_log = core_backend.logger.log
+        real_warn = _engine.warn_before_cpu_fit
 
         def seeding(*args: Any) -> np.ndarray:
             events.append("seeding")
@@ -600,16 +642,15 @@ class TestGpuFitFallback:
             events.append("cpu")
             return real_cpu_fit(*args, **kwargs)
 
-        def log(level: int, *args: Any, **kwargs: Any) -> None:
-            if level == logging.WARNING:
-                events.append("warning")
-            real_log(level, *args, **kwargs)
+        def warn(code: str, reason: str) -> None:
+            events.append("warning")
+            real_warn(code, reason)
 
         monkeypatch.setattr(fitter, "select_backend", lambda **_kw: Backend("nvidia-auto", "Fake GPU", "auto"))
         monkeypatch.setattr(core_backend, "kmeans_plusplus", seeding)
         monkeypatch.setattr(core_backend, "_fit_gpu", failing_gpu_fit)
         monkeypatch.setattr(core_backend, "_fit_cpu", cpu_fit)
-        monkeypatch.setattr(core_backend.logger, "log", log)
+        monkeypatch.setattr(fitter, "warn_before_cpu_fit", warn)
         return events
 
     @pytest.mark.parametrize("init", ["sample", "k-means++", "auto"])  # so few documents: "auto" is k-means++
@@ -646,53 +687,21 @@ class TestGpuFitFallback:
             assert stats["memory_estimate_bytes"] == estimate
             assert words in stats["fallback_reason"]
             (record,) = warnings_in(caplog)
-            assert words in record.getMessage()
+            assert record.name == _engine.__name__
+            assert record.getMessage().startswith(f"{stats['fallback_reason']}. The CPU fit starts now")
 
-    def test_warning_reaches_the_loggers_haystack_configures(
-        self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # Haystack's `configure_logging` puts its handler on this logger, not on `emeans_core` or the root logger.
-        self._gpu(monkeypatch, RuntimeError("kernel crashed"))
-        records: list[logging.LogRecord] = []
-        handler = logging.Handler(logging.WARNING)
-        monkeypatch.setattr(handler, "emit", records.append)
-        haystack_logger = logging.getLogger("haystack_integrations")
-        haystack_logger.addHandler(handler)
-        try:
-            make_fitter(tmp_path, precision="fp32").run(documents=make_docs(40))
-        finally:
-            haystack_logger.removeHandler(handler)
-        (record,) = records
-        assert record.levelno == logging.WARNING
-        assert "kernel crashed" in record.getMessage()
-
-    @pytest.mark.parametrize(
-        "error", [RuntimeError("kernel crashed"), core_backend._GpuMemoryRefused("needs 3 GiB", 3 * 2**30)]
-    )
-    @pytest.mark.parametrize("off", ["disabled", "level"])
-    def test_warns_after_the_fit_when_the_core_logger_is_off(
-        self,
-        tmp_path: Path,
-        make_docs: MakeDocs,
-        monkeypatch: pytest.MonkeyPatch,
-        caplog: pytest.LogCaptureFixture,
-        error: Exception,
-        off: str,
-    ) -> None:
-        # `logging.config.dictConfig` disables the loggers it does not name; a root level above WARNING acts the same.
-        self._gpu(monkeypatch, error)
-        if off == "disabled":
-            monkeypatch.setattr(core_backend.logger, "disabled", True)
-        else:
-            core_backend.logger.setLevel(logging.ERROR)
-        try:
-            with caplog.at_level(logging.WARNING):
-                stats = make_fitter(tmp_path, precision="fp32").run(documents=make_docs(40))["stats"]
-        finally:
-            core_backend.logger.setLevel(logging.NOTSET)
-        (record,) = warnings_in(caplog)
-        assert record.name == _engine.__name__
-        assert record.getMessage() == stats["fallback_reason"]
+    @pytest.mark.parametrize("init", ["sample", "k-means++"])
+    def test_warning_comes_first_when_the_logging_setup_names_only_haystack(self, init: str) -> None:
+        # `dictConfig` also disables every logger it does not name, `emeans_core` included. A new process, because this
+        # is global state.
+        result = subprocess.run(  # noqa: S603
+            [sys.executable, "-c", DICT_CONFIG_SCRIPT, init], capture_output=True, text=True, timeout=120, check=False
+        )
+        assert result.returncode == 0, result.stderr
+        warning, cpu_fit = result.stdout.splitlines()
+        assert warning.startswith("WARNING haystack_integrations.")
+        assert "kernel crashed" in warning
+        assert cpu_fit == "CPU fit"
 
     def test_explicit_gpu_raises(self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch) -> None:
         events = self._gpu(monkeypatch, RuntimeError("kernel crashed"))
@@ -700,7 +709,6 @@ class TestGpuFitFallback:
             make_fitter(tmp_path, device="gpu", precision="fp32").run(documents=make_docs(40))
         assert events == ["gpu"]
         assert list(tmp_path.iterdir()) == []
-        assert _engine._forwarded_core_warnings.get() is None  # forwarding ends with the fit, also after an error
 
     def test_seeding_error_is_raised_as_it_is(
         self, tmp_path: Path, make_docs: MakeDocs, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture

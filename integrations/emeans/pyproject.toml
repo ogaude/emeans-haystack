@@ -24,7 +24,7 @@ classifiers = [
 ]
 # numpy is imported directly; emeans-core brings faiss-cpu (faiss-cpu 1.16 imports numpy._core, which exists only
 # in numpy 2.x).
-dependencies = ["haystack-ai>=3.5", "emeans-core>=0.2.7,<0.3", "numpy>=2.0"]
+dependencies = ["haystack-ai>=3.5", "emeans-core>=0.2.8,<0.3", "numpy>=2.0"]
 
 [project.optional-dependencies]
 # gpu: PyTorch from PyPI (CUDA build on Linux). rocm: emeans-rocm only; install ROCm PyTorch first, never with `gpu`.

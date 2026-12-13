@@ -12,12 +12,11 @@ from haystack import Document, component, default_from_dict, default_to_dict, lo
 from haystack_integrations.components.preprocessors.emeans._engine import (
     DEVICES,
     backend_hint,
-    core_warnings_in_haystack_logs,
     fit_report,
     map_device,
     resolve_precision,
     select_backend,
-    warn_of_silent_fallback,
+    warn_before_cpu_fit,
 )
 from haystack_integrations.components.preprocessors.emeans._model import UNIT_NORM_TOLERANCE, save_model
 from haystack_integrations.components.preprocessors.emeans._utils import (
@@ -239,24 +238,22 @@ class EmeansFitter:
         # emeans-core can give them only when that pass covers every row.
         subsampled = self.max_points_per_centroid is not None and n_usable > self.max_points_per_centroid * n_clusters
         covers_all_rows = not subsampled and (self.nepochs is None or self.nepochs >= 1)
-        # With device="auto", emeans-core moves a GPU fit that cannot run or fails to the CPU, after a warning.
-        with core_warnings_in_haystack_logs() as forwarded:
-            out = fit(
-                x,
-                n_clusters,
-                spherical=self.spherical,
-                seed=self.seed,
-                device=core_device,
-                precision=precision,
-                nepochs=self.nepochs,
-                deterministic=self.deterministic,
-                gpu_threshold=self.gpu_threshold,
-                init=self.init,
-                max_points_per_centroid=self.max_points_per_centroid,
-                backend=backend,
-                labels="train" if covers_all_rows else "fp32",
-            )
-        warn_of_silent_fallback(out, forwarded)
+        out = fit(
+            x,
+            n_clusters,
+            spherical=self.spherical,
+            seed=self.seed,
+            device=core_device,
+            precision=precision,
+            nepochs=self.nepochs,
+            deterministic=self.deterministic,
+            gpu_threshold=self.gpu_threshold,
+            init=self.init,
+            max_points_per_centroid=self.max_points_per_centroid,
+            backend=backend,
+            on_cpu_fallback=warn_before_cpu_fit,
+            labels="train" if covers_all_rows else "fp32",
+        )
         report = fit_report(out)
         # The GPU engine does not check its data for NaN or infinity, and NaN passes every norm comparison below.
         # Check finiteness first, on every backend, so the fitter never writes a model its own loader refuses.

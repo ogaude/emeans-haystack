@@ -8,12 +8,8 @@ Haystack-side helpers around emeans-core: device names, backend selection warnin
 This module imports neither torch nor faiss; `emeans_core` itself loads them lazily.
 """
 
-import logging as std_logging
 import sys
 import warnings
-from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from typing import Any
 
 from emeans_core import Backend, EnvInfo, FitOutput, GpuRung, backend_info, default_rungs
@@ -167,61 +163,18 @@ def resolve_precision(backend: Any, requested: str, *, spherical: bool) -> tuple
     return "fp32", f"precision '{requested}' is not supported on the {backend.name} backend; using fp32"
 
 
-_FIT_FALLBACKS = ("gpu_memory", "gpu_error")  # CPU fallbacks decided during the fit, after the backend was selected
-
-# The warnings forwarded so far by the active `core_warnings_in_haystack_logs`, or None outside it.
-_forwarded_core_warnings: ContextVar[list[str] | None] = ContextVar("emeans_forwarded_core_warnings", default=None)
-
-
-class _CoreWarningFilter(std_logging.Filter):
-    """Pass warnings of `emeans_core` to this module's logger while `core_warnings_in_haystack_logs` is active."""
-
-    def filter(self, record: std_logging.LogRecord) -> bool:
-        """Log the warning here and drop the original; leave every other record alone."""
-        forwarded = _forwarded_core_warnings.get()
-        if record.levelno != std_logging.WARNING or forwarded is None:
-            return True
-        message = record.getMessage()
-        forwarded.append(message)
-        logger.warning("{core_warning}", core_warning=message)
-        return False
-
-
-# One filter per process. It does nothing outside `core_warnings_in_haystack_logs`, also for other users of emeans-core.
-std_logging.getLogger("emeans_core").addFilter(_CoreWarningFilter())
-
-
-@contextmanager
-def core_warnings_in_haystack_logs() -> Iterator[list[str]]:
+def warn_before_cpu_fit(code: str, reason: str) -> None:
     """
-    Send emeans-core's warnings through the logger of this package, for the calls made in this context.
+    Warn that a GPU fit failed or was refused and that the CPU fit starts now; for `on_cpu_fallback` of emeans-core.
 
-    Haystack puts its log handler on its own loggers only, not on `emeans_core`. Without this, the warning that a GPU
-    fit moves to the CPU would miss Haystack's structured logs.
+    The warning comes from this package's logger, because Haystack puts its log handler on its own loggers only.
+    emeans-core calls this for every fallback; those known before the fit are left to `select_backend`.
 
-    :returns: A context manager that gives the list of forwarded warnings, for `warn_of_silent_fallback`.
+    :param code: The `fallback_code` of emeans-core.
+    :param reason: Its `fallback_reason`.
     """
-    forwarded: list[str] = []
-    token = _forwarded_core_warnings.set(forwarded)
-    try:
-        yield forwarded
-    finally:
-        _forwarded_core_warnings.reset(token)
-
-
-def warn_of_silent_fallback(out: FitOutput, forwarded: list[str]) -> None:
-    """
-    Warn that the fit moved to the CPU when emeans-core's own warning could not be logged.
-
-    A logging setup can disable the `emeans_core` logger or raise its level, for example `logging.config.dictConfig`
-    with its default `disable_existing_loggers=True`. No record is created then, so there is nothing to forward. This
-    warning can only come after the CPU fit.
-
-    :param out: The fit.
-    :param forwarded: The warnings forwarded during the fit.
-    """
-    if not forwarded and out.info.get("fallback_code") in _FIT_FALLBACKS:
-        logger.warning("{reason}", reason=out.info["fallback_reason"])
+    if code in ("gpu_memory", "gpu_error"):
+        logger.warning("{reason}. The CPU fit starts now and can take much longer.", reason=reason)
 
 
 def source_label(engine: str, faiss_version: str | None) -> str:
