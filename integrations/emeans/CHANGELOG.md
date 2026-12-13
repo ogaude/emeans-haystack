@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+- Fixed: with `device="auto"` and random starting rows (the default `init="sample"`, or `"auto"` with `n * k` above 1e7), `stats["memory_estimate_bytes"]` was `None` after a GPU fit failed during training and ran again on the CPU. It now keeps the estimate of the GPU fit, when emeans-rocm gave one, as it already did with k-means++.
+- The warning for a GPU fit that moves to the CPU now always comes before the CPU fit, and only once per fit. In 0.2.0, fits seeded with k-means++ logged one after the CPU fit. The warning now comes from the logger `emeans_core`, and its text and that of `stats["fallback_reason"]` changed; `stats["fallback_code"]` did not.
+- The minimum is now `emeans-core>=0.2.7`, the first version that warns before every such CPU fit. The package's own code for this fallback is gone.
+- After any such fallback, not only with k-means++, the log can contain one extra line per process saying that bf16 is not available on the CPU, even if you did not ask for bf16. It is harmless.
+
 ## 0.2.0
 
 New fit defaults. They change what a fit without explicit values does; figures are from the defaults section of [benchmarks/RESULTS.md](https://github.com/ogaude/emeans-haystack/blob/main/benchmarks/RESULTS.md) (CPU and an RX 9060 XT, Cohere 768-d embeddings).

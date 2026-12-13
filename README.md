@@ -7,7 +7,7 @@ query-time ranker that keeps the best document of each cluster. e-means is Meta 
 algorithm, appears in this repository only as the baseline in the benchmarks. Fits and assignments run through
 [emeans-core](https://github.com/ogaude/emeans-core), which picks the CPU or GPU engine.
 
-Status: beta (0.2.0). See also my other [e-means repositories](https://github.com/ogaude?tab=repositories&q=e-means).
+Status: beta (0.2.1). See also my other [e-means repositories](https://github.com/ogaude?tab=repositories&q=e-means).
 
 The package lives in [`integrations/emeans/`](integrations/emeans/README.md), and its README is the per-package
 reference. It is kept identical to what would be contributed to haystack-core-integrations (see
@@ -31,7 +31,7 @@ pip install emeans-haystack                  # CPU: brings haystack-ai, emeans-c
 
 For development, install from a clone instead: `pip install ./integrations/emeans`.
 
-Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `emeans-core>=0.2.2,<0.3`, `numpy>=2.0`. emeans-core brings
+Requirements: Python 3.11 or newer, `haystack-ai>=3.5`, `emeans-core>=0.2.7,<0.3`, `numpy>=2.0`. emeans-core brings
 `faiss-cpu>=1.16.0`, the first release that contains `faiss.contrib.e_means`.
 
 **GPU, NVIDIA:**
@@ -51,7 +51,7 @@ on CPU.
 
 On AMD, upstream e-means runs only in native FP32 through plain PyTorch. For the fast Triton kernels and BF16/FP16 on
 RX 9000 (gfx120x) GPUs, use the `[rocm]` extra (new in 0.2.0). It is `emeans-core[rocm]`, which installs emeans-rocm
-but not PyTorch; with emeans-core 0.2.6 that is emeans-rocm 0.2.12 or newer. `emeans-rocm` is optional: without it, AMD
+but not PyTorch; with emeans-core 0.2.7 that is emeans-rocm 0.2.12 or newer. `emeans-rocm` is optional: without it, AMD
 fits run in native FP32. emeans-core sets the range of emeans-rocm releases it accepts when it runs, `>=0.2.5,<0.3`. A
 release outside that range is not used: GPU fits run on the stock faiss-cpu e-means engine, a warning (once per process)
 names the installed version and the range, and `stats["emeans_source"]` is `"faiss-cpu <version>"`.
@@ -145,8 +145,7 @@ falling back to the CPU.
 
 With `device="auto"`, a GPU fit that fails, or that needs more memory than is free, starts again on the CPU. A warning
 comes first, because the CPU fit can take much longer, and `stats["fallback_code"]` is `"gpu_error"` or `"gpu_memory"`.
-When the fit is seeded with k-means++ (`init="k-means++"`, or `"auto"` with `n * k` up to 1e7), this warning follows the
-CPU fit; emeans-core also warns before it, but up to 0.2.6 only the first time in a process for each cause.
+emeans-core writes this warning, so it comes from the logger `emeans_core`.
 The clusterer does the same when a GPU fails while assigning. To get an error instead, set `device="gpu"`.
 
 The fit statistics tell you what ran:
