@@ -1,6 +1,6 @@
 # Benchmark harness. Not a package: nothing here is published or installed.
-# The emeans-haystack package is installed non-editable from ../integrations/emeans;
-# run `hatch env prune` after editing the package so the benchmark env picks the change up.
+# The published figures belong to emeans-haystack 0.2.0 and emeans-core 0.2.6. Later emeans-haystack versions need a newer
+# emeans-core, so the envs install 0.2.0 from PyPI, not ../integrations/emeans. A new benchmark round moves both pins.
 
 # emeans-core and faiss-cpu are pinned exactly here, and the GPU envs inherit the pins: the CPU and GPU envs are built
 # days apart, and a release in between would otherwise give the two sides different engines.
@@ -8,7 +8,7 @@
 detached = true
 installer = "uv"
 dependencies = [
-    "emeans-haystack @ {root:parent:uri}/integrations/emeans",
+    "emeans-haystack==0.2.0",
     "emeans-core==0.2.6",
     "faiss-cpu==1.16.1",
     "scikit-learn",

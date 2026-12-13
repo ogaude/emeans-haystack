@@ -59,9 +59,9 @@ Three hatch envs, all local. The two GPU envs are AMD ROCm only and are never bu
 | `bench-gpu` | stock upstream e-means on GPU (`torch` ROCm build pinned in `pyproject.toml`, installed from the AMD index) |
 | `bench-gpu-fork` | `emeans-rocm==0.2.16` (PyPI) on GPU for speed; the precision study (`results/precision.jsonl`) was made with 0.2.6 |
 
-The first run of each env builds it. After editing the package, refresh one env with `hatch env remove <env>`
-(the next run rebuilds it); `hatch env prune` removes all of them, the GPU envs included, and is rarely what you
-want.
+The envs install emeans-haystack 0.2.0 from PyPI, the version the figures belong to, not the package in this repository:
+later versions need a newer emeans-core than the pinned 0.2.6. The first run of each env builds it. `hatch env prune`
+removes all of them, the GPU envs included, and is rarely what you want.
 
 `bench-gpu-fork` installs `emeans-core[rocm]`, with emeans-rocm locked by `emeans-rocm==0.2.16` (PyPI), on top of
 the ROCm torch of `bench-gpu`, and its records
